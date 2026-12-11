@@ -1,6 +1,6 @@
 # Holding Pattern
 
-Holding Pattern is a standalone live music performance application for Flipper One
+Holding Pattern is a standalone live music performance application for [Flipper One](https://github.com/flipperdevices)
 
 It has not been tested on actual hardware
 
