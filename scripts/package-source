@@ -9,7 +9,9 @@ src="$stage/holding-pattern-source"
 mkdir -p "$src/.cargo" "$src/docs"
 cp -R crates factory packaging scripts "$src/"
 cp Cargo.toml Cargo.lock rust-toolchain.toml LICENSE README.md justfile upstream.lock "$src/"
-cp docs/{Attribution.md,Development.md,Upstreams.md,Project-format.md,*-LICENSE.txt} "$src/docs/"
+mkdir -p "$src/docs/ui-navigation"
+cp docs/ui-navigation/Overview.png "$src/docs/ui-navigation/"
+cp docs/{OVERVIEW.md,Attribution.md,Development.md,Upstreams.md,Project-format.md,*-LICENSE.txt} "$src/docs/"
 cp .cargo/config.toml "$src/.cargo/config.toml"
 
 # Cargo supplies the source definitions (including the pinned Plaits Git revision).

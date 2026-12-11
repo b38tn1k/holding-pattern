@@ -10,7 +10,7 @@ The workspace was empty and its exposed `.git` directory did not contain reposit
 - `.local/upstream` has the 17 pinned checkouts. Re-run `scripts/upstreams` to populate these from a fresh checkout. The checkouts serve as references except for the Plaits revision Cargo fetches and the tools invoked by the package and emulator scripts.
 - Build outputs live in `target/`. The demo WAV and packaging outputs belong in `out/`.
 
-On a normal Ubuntu host, use the [README](../README.md) prerequisites and the standard apt packages for the cross compiler and QEMU. Project scripts acquire no root privileges. Cargo dependencies are locked in `Cargo.lock` and Git checkouts in `upstream.lock`.
+On a normal Ubuntu host, use the [Ubuntu setup prerequisites](OVERVIEW.md#run-on-ubuntu-2404) and the standard apt packages for the cross compiler and QEMU. Project scripts acquire no root privileges. Cargo dependencies are locked in `Cargo.lock` and Git checkouts in `upstream.lock`.
 
 ## ARM64
 

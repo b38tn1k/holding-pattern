@@ -2,7 +2,7 @@
 
 **Design review proposal · December 10, 2026.** A player can already write a bass line over a running kick, change its Plaits model and recover the song after restart. The largest gap appears before the first edit. The panel opens on a parameter or a recovered editor. The design opens on a bass instrument the player can sound, release and retrigger by touch while the song clock runs independently.
 
-The comparison uses the four-track Holding Pattern ARM64 AppImage with live mixer meters, tested in Flipper OS 2517, and its 256 × 144 native desktop panel. The AppImage SHA-256 starts with `6770d5c6128e`. Factory Detroit Techno uses version 2 JSON. Recheck the inventory against the eventual V1 release before changing defaults. [Current controls](../README.md) · [Build evidence](Verification.md#live-mixer-meters) · [Factory fixture](../factory/detroit-techno.json)
+The comparison uses the four-track Holding Pattern ARM64 AppImage with live mixer meters, tested in Flipper OS 2517, and its 256 × 144 native desktop panel. The AppImage SHA-256 starts with `6770d5c6128e`. Factory Detroit Techno uses version 2 JSON. Recheck the inventory against the eventual V1 release before changing defaults. [Current controls](OVERVIEW.md#run-on-ubuntu-2404) · [Build evidence](Verification.md#live-mixer-meters) · [Factory fixture](../factory/detroit-techno.json)
 
 ## What to carry forward
 

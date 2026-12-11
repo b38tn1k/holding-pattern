@@ -4,6 +4,8 @@ Holding Pattern is a standalone composition and live performance instrument for 
 
 The [UI and UX design brief](<Flipper One Vibes - UI and UX Design Brief.pdf>) describes the post-V1 performance surface. Pages 11–12 call for documenting the landed V1 controls and testing equivalent access before remapping them. Use the [Figure reference](<Figure UI and UX Specification.pdf>) for the off-beat gesture example. Preserve working project files and panel shortcuts as V1 evidence for that handoff.
 
+Keep [docs/OVERVIEW.md](docs/OVERVIEW.md) current when setup, controls, workflows, or release instructions change. Keep detailed usage documentation there and preserve the maintainer’s edits to the public README.
+
 ## Where changes belong
 
 Consult the [Flipper One hardware reference](<Flipper ET.MD>) when changing panel navigation, display layout, audio routing, storage, or device tests.
