@@ -49,6 +49,7 @@ It is built on top of really fucking great free software. [Licenses and attribut
 MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
 ```
 
+![Flipper One Performance Sequencer Concept](docs/concept/performance.png)
 
 ![Holding Pattern panel navigation overview](docs/ui-navigation/Overview.png)
 
