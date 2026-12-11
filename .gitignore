@@ -1,0 +1,9 @@
+/.local/
+/target/
+/out/
+
+# Local design references supplied separately from the source tree.
+/Figure UI and UX Specification.pdf
+/Flipper One - V1 Product and Engineering Specification.pdf
+/Flipper One Vibes - UI and UX Design Brief.pdf
+__pycache__/

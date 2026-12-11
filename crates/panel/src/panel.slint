@@ -1,0 +1,382 @@
+component SmallButton inherits Rectangle {
+    in property <string> label;
+    callback pressed();
+    callback held(bool);
+    property <bool> down: tap.pressed;
+    changed down => { root.held(root.down); }
+    background: tap.pressed ? #eeeeee : #303030;
+    border-width: 1px;
+    border-color: #666666;
+    border-radius: 2px;
+    Text {
+        text: root.label;
+        font-size: 9px;
+        color: tap.pressed ? #111111 : #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    tap := TouchArea { clicked => { root.pressed(); } }
+}
+
+component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> selected;
+    background: selected ? #dddddd : #202020;
+    field-label := Text {
+        x: 5px; width: 83px;
+        text: root.label; font-size: 10px;
+        color: root.selected ? #111111 : #bbbbbb;
+        vertical-alignment: center;
+    }
+    Text {
+        x: min(85px, field-label.preferred-width + 10px); width: parent.width - self.x - 7px;
+        text: root.value; font-size: 10px; font-weight: 700;
+        color: root.selected ? #111111 : #eeeeee;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+}
+
+component PadSurface inherits TouchArea {
+    callback position(int, int);
+    function report-position() {
+        self.position(round(100 * self.mouse-x / (self.width - 1px)),
+            100 - round(100 * self.mouse-y / (self.height - 1px)));
+    }
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) { self.report-position(); }
+    }
+    moved => { self.report-position(); }
+}
+
+export component Panel inherits Window {
+    title: "Holding Pattern";
+    min-width: 256px; max-width: 256px;
+    min-height: 144px; max-height: 144px;
+    background: #141414;
+    forward-focus: keys;
+    in property <string> state-label;
+    in property <string> external-clock-label;
+    private property <string> clock-label: external-clock-label == "" ? state-label : external-clock-label;
+    in property <string> position-label;
+    in property <bool> recording;
+    in property <bool> scene-monitor;
+    in property <int> scene-selected;
+    in property <int> scene-progress: -1;
+    in property <[string]> scene-slots;
+    in property <bool> modulation-monitor;
+    in property <string> monitored-route;
+    in property <string> monitored-depth;
+    in property <string> macro-values;
+    in property <string> gesture-state;
+    in property <[int]> route-trace;
+    in property <bool> instrument-monitor;
+    in property <string> route-a;
+    in property <string> route-b;
+    in property <int> displacement-a: -32768;
+    in property <int> displacement-b: -32768;
+    in property <string> instrument-pattern;
+    in property <bool> live-overview;
+    in property <int> selected-voice;
+    in property <int> live-muted;
+    in property <string> live-scene;
+    in property <string> channel-label;
+    in property <string> field-name;
+    in property <string> field-value;
+    in property <string> next-name;
+    in property <string> next-value;
+    in property <string> third-name;
+    in property <string> third-value;
+    in property <bool> overload;
+    in property <bool> meters;
+    in property <int> meter-bank;
+    in property <int> channel-count;
+    in property <[float]> levels;
+    in property <bool> editing;
+    in property <string> editor-title;
+    in property <string> editor-action;
+    in property <bool> editing-levels;
+    in property <bool> editing-lock;
+    in property <[int]> sequence-notes;
+    in property <int> sequence-start;
+    in property <int> sequence-cursor;
+    in property <int> sequence-playing: -1;
+    in property <int> sequence-low;
+    in property <int> sequence-high;
+    in property <string> sequence-source;
+    in property <string> sequence-count;
+    callback select-step(int);
+    out property <bool> sequence-view: root.editing && !root.choosing-range && !root.tools-open && !root.library && !root.preset;
+    in property <bool> choosing-range;
+    in property <int> range-field;
+    in property <bool> tools-open;
+    in property <bool> preset;
+    in property <bool> library;
+    property <bool> morphing: library && library-title == "Pattern morph";
+    in property <bool> touch-morph;
+    in property <int> morph-position: -1;
+    in property <string> library-title;
+    in property <bool> function-edit;
+    in property <bool> step-mod;
+    in property <[int]> mod-levels;
+    in property <int> mod-cursor;
+    in property <bool> custom-scale;
+    in property <bool> naming;
+    in property <string> ok-label;
+    in property <bool> no-audio;
+    in property <bool> gesture-recording;
+    in property <int> gesture-step-size: 1;
+    in property <bool> playing;
+    private property <bool> scene-groups: root.field-name == "Scene group";
+    private property <bool> scene-copy: root.field-name == "Copy to mix";
+    private property <bool> scene-blend: root.field-name == "Scene blend";
+    in property <string> mapping-title;
+    in property <bool> mapping-open;
+    in property <bool> mapping-fine;
+    in property <bool> chain-open;
+    in property <bool> chain-running;
+    in property <bool> muted;
+    in property <bool> frozen;
+    in property <bool> xy-pad;
+    in property <bool> xy-recording;
+    in property <bool> xy-playing;
+    in property <bool> xy-has-loop;
+    in property <int> pad-x;
+    in property <int> pad-y;
+    callback move-pad(int, int);
+    callback button(int);
+
+    in property <bool> can-choose-view;
+    in property <string> view-title;
+    in property <[string]> view-names;
+    in property <int> view-cursor: -1;
+    callback open-views();
+    callback choose-view(int);
+    callback button-input(int, bool, bool);
+    callback release-buttons();
+    pure function key-code(text: string) -> int {
+        if (text == Key.UpArrow) { return 0; }
+        if (text == Key.DownArrow) { return 1; }
+        if (text == Key.LeftArrow) { return 2; }
+        if (text == Key.RightArrow) { return 3; }
+        if (text == Key.Backspace) { return 4; }
+        if (text == "z" || text == "Z" || text == " ") { return 5; }
+        if (text == "x" || text == "X") { return 6; }
+        if (text == "c" || text == "C") { return 7; }
+        if (text == "v" || text == "V") { return 8; }
+        if (text == "b" || text == "B") { return 9; }
+        if (text == Key.Escape) { return 10; }
+        if (text == Key.Return) { return 11; }
+        return -1;
+    }
+    keys := FocusScope {
+        focus-changed-event => { if (!self.has-focus) { root.release-buttons(); } }
+        key-pressed(event) => {
+            let code = root.key-code(event.text);
+            if (code < 0) { return reject; }
+            root.button-input(code, true, false);
+            if (!event.repeat || code <= 4 || code == 10) { root.button(code); }
+            return accept;
+        }
+        key-released(event) => {
+            let code = root.key-code(event.text);
+            if (code < 0) { return reject; }
+            root.button-input(code, false, false);
+            return accept;
+        }
+    }
+
+    Text { x: 8px; y: 5px; width: transport-label.x - self.x - 3px; overflow: elide; text: root.view-cursor >= 0 ? "Views" : root.mapping-open ? root.mapping-title : root.chain-open ? "Scene chain" : root.xy-pad ? (root.xy-recording ? "XY record" : root.xy-playing ? "XY loop" : "XY pad") : root.function-edit ? "Function" : root.step-mod ? "Step mod" : root.choosing-range ? "Phrase range" : root.meters ? "Mixer peaks" : root.custom-scale ? "Custom scale" : root.library ? root.library-title : root.preset ? "Sound presets" : root.tools-open ? "Phrase tools" : root.editing ? root.editor-title : root.view-title; color: #ffffff; font-size: 14px; font-weight: 700; }
+    transport-label := Text { x: parent.width - self.width - 8px; y: 8px; width: self.preferred-width; text: root.no-audio ? "Audio unavailable" : root.recording ? root.position-label : root.position-label == "" ? root.clock-label : root.position-label + "  " + root.clock-label; color: #dddddd; font-size: 10px; horizontal-alignment: right; }
+    Rectangle { x: 8px; y: 25px; width: 240px; height: 1px; background: #686868; }
+    Text { x: 8px; y: 31px; width: root.editing ? 192px : root.library || root.preset || root.custom-scale ? 240px : 162px; overflow: elide; text: root.xy-pad ? "X  " + root.pad-x + "%      Y  " + root.pad-y + "%" : root.channel-label; color: #dddddd; font-size: 10px; }
+    if root.editing && !root.tools-open : SmallButton { x: 205px; y: 28px; width: 43px; height: 17px; label: "Back"; held(down) => { root.button-input(4, down, true); } pressed => { root.button(4); } }
+    if !root.xy-pad && !root.editing && !root.preset && !root.library && !root.custom-scale : SmallButton { x: 175px; y: 28px; width: 73px; height: 17px; label: root.ok-label; held(down) => { root.button-input(11, down, true); } pressed => { root.button(11); } }
+    if root.xy-pad : Rectangle {
+        x: 8px; y: 47px; width: 193px; height: 64px;
+        background: #242424; border-width: 1px; border-color: #888888;
+        Rectangle { x: (parent.width - 1px) * root.pad-x / 100; width: 1px; background: #eeeeee; }
+        Rectangle { y: (parent.height - 1px) * (100 - root.pad-y) / 100; height: 1px; background: #eeeeee; }
+        PadSurface { position(x,y) => { root.move-pad(x,y); } }
+    }
+    if root.live-overview : Rectangle {
+        x: 8px; y: 47px; width: 193px; height: 70px;
+        for n in root.channel-count : Rectangle {
+            x: n * 24px; y: 0px; width: 22px; height: 22px;
+            background: n == root.selected-voice ? #dddddd : #303030;
+            Text {
+                y: 0px; height: 15px; horizontal-alignment: center;
+                text: mod(floor(root.live-muted / pow(2, n)), 2) == 1 ? (n + 1) + "m" : "" + (n + 1);
+                color: n == root.selected-voice ? #111111 : #eeeeee; font-size: 10px;
+            }
+            Rectangle {
+                x: 2px; y: 16px; width: 18px; height: 4px; background: #555555;
+                Rectangle { x: 0px; width: parent.width * root.levels[n]; background: #ffffff; }
+            }
+        }
+        Text { x: 0px; y: 23px; width: parent.width; height: 15px; text: root.live-scene; overflow: elide; color: #eeeeee; font-size: 10px; }
+        for value[i] in [root.next-value, root.third-value] : Text {
+            x: 0px; y: 39px + 14px * i; width: parent.width; height: 14px;
+            text: (i == 0 ? "A   " : "B   ") + value; overflow: elide; color: #dddddd; font-size: 10px;
+        }
+    }
+    if root.scene-monitor : Rectangle {
+        x: 8px; y: 69px; width: 193px; height: 46px;
+        for state[i] in root.scene-slots : Rectangle {
+            x: i * 49px; y: 0px; width: 46px; height: 22px;
+            background: i == root.scene-selected ? #dddddd : #303030;
+            Text { horizontal-alignment: center; vertical-alignment: center; font-size: 9px;
+                color: i == root.scene-selected ? #111111 : #eeeeee;
+                text: (i + 1) + " " + state;
+            }
+        }
+        Text { x: 0px; y: 23px; width: parent.width; height: 15px; text: root.live-scene; color: #dddddd; font-size: 10px; }
+    }
+    if (root.scene-monitor || root.scene-blend) && root.scene-progress >= 0 : Rectangle {
+        x: 8px; y: 110px; width: 193px; height: 5px; background: #454545;
+        Rectangle { x: 0px; width: parent.width * root.scene-progress / 100; background: #eeeeee; }
+    }
+    if root.modulation-monitor : Rectangle {
+        x: 8px; y: 68px; width: 193px; height: 49px;
+        Text { x: 0px; y: 0px; width: 148px; height: 14px; text: root.monitored-route; overflow: elide; color: #eeeeee; font-size: 10px; }
+        Text { x: 147px; y: 0px; width: 46px; height: 14px; text: root.monitored-depth; horizontal-alignment: right; color: #dddddd; font-size: 10px; }
+        Rectangle {
+            x: 0px; y: 15px; width: 192px; height: 19px; background: #242424;
+            Rectangle { x: 0px; y: 9px; width: parent.width; height: 1px; background: #555555; }
+            for sample[i] in root.route-trace : cell := Rectangle {
+                visible: sample >= -100; x: 6px * i; y: 0px; width: 6px; height: parent.height;
+                property <int> next-sample: root.route-trace[min(i + 1,root.route-trace.length - 1)];
+                Path {
+                    width: 6px; height: 19px; viewbox-width: 6; viewbox-height: 19;
+                    stroke: #eeeeee; stroke-width: 1.5px;
+                    MoveTo { x: 0; y: 9 - sample * 0.08; }
+                    LineTo { x: 6; y: 9 - (cell.next-sample >= -100 ? cell.next-sample : sample) * 0.08; }
+                }
+            }
+        }
+        Text { x: 0px; y: 34px; width: 96px; height: 15px; text: root.macro-values; color: #dddddd; font-size: 10px; }
+        Text { x: 96px; y: 34px; width: 97px; height: 15px; text: root.gesture-state; horizontal-alignment: right; color: #dddddd; font-size: 10px; }
+    }
+    if root.instrument-monitor : Rectangle {
+        x: 8px; y: 69px; width: 193px; height: 48px;
+        for route[i] in [root.route-a, root.route-b] : Rectangle {
+            x: 0px; y: i * 15px; width: parent.width; height: 14px; background: #232323;
+            property <int> amount: i == 0 ? root.displacement-a : root.displacement-b;
+            Text { x: 3px; width: 155px; text: (i == 0 ? "A   " : "B   ") + route; overflow: elide; color: #dddddd; font-size: 10px; }
+            Text { x: 158px; width: 32px; horizontal-alignment: right; color: #ffffff; font-size: 10px;
+                text: route == "Off" ? "" : parent.amount == -32768 ? "—" : (parent.amount > 0 ? "+" : "") + parent.amount;
+            }
+        }
+        Text { x: 0px; y: 31px; height: 14px; text: root.instrument-pattern; color: #dddddd; font-size: 10px; }
+        Text { x: 99px; y: 31px; height: 14px; text: "Out"; color: #dddddd; font-size: 10px; }
+        Rectangle { x: 120px; y: 35px; width: 73px; height: 6px; background: #484848;
+            Rectangle { x: 0px; width: parent.width * root.levels[root.selected-voice]; background: #eeeeee; }
+        }
+    }
+    if root.meters : Rectangle {
+        x: 8px; y: 46px; width: 193px; height: 71px; background: #141414;
+        for label[i] in ["1", "2", "3", "4", "L", "R"] : Rectangle {
+            visible: i >= 4 || i + root.meter-bank < root.channel-count;
+            y: i * 10px; width: parent.width; height: 10px; background: #141414;
+            Text { x: 0px; y: 0px; height: 10px; width: 12px; text: i < 4 ? (i + root.meter-bank + 1) : label; color: #ffffff; font-size: 9px; }
+            Rectangle { x: 13px; y: 2px; height: 6px; width: 178px; background: #333333;
+                Rectangle { x: 0px; y: 0px; height: parent.height; width: parent.width * root.levels[i < 4 ? i + root.meter-bank : i + 4]; background: i < 4 ? #bbbbbb : #ffffff; }
+            }
+        }
+        if root.overload : Text { x: 35px; y: 60px; text: "OVER"; color: #ffffff; font-size: 9px; font-weight: 700; }
+        Text { x: 13px; y: 60px; text: "−60"; color: #bbbbbb; font-size: 9px; }
+        Text { x: 95px; y: 60px; text: "−30"; color: #bbbbbb; font-size: 9px; }
+        Text { x: 155px; y: 60px; text: "0 dBFS"; color: #bbbbbb; font-size: 9px; }
+    }
+    if !root.xy-pad && !root.meters && !root.live-overview : Field { x: 8px; y: 48px; width: 193px; height: 20px; label: root.field-name; value: root.field-value; selected: root.choosing-range ? root.range-field == 0 : !root.editing-levels || root.tools-open; }
+    if !root.xy-pad && !root.meters && !root.live-overview && !root.instrument-monitor && !root.modulation-monitor && !root.scene-monitor : Field { x: 8px; y: root.sequence-view ? 99px : 70px; width: 193px; height: 18px; label: root.next-name; value: root.next-value; selected: root.choosing-range ? root.range-field == 1 : root.editing-levels && !root.tools-open; }
+    if root.step-mod : Rectangle {
+        x: 8px; y: 90px; width: 193px; height: 20px; background: #181818;
+        for level[index] in root.mod-levels : Rectangle {
+            width: parent.width / max(1, root.mod-levels.length);
+            x: index * self.width; height: parent.height;
+            background: index == root.mod-cursor ? #444444 : #181818;
+            if root.function-edit : Path {
+                width: parent.width; height: parent.height;
+                viewbox-width: self.width / 1px; viewbox-height: self.height / 1px;
+                stroke: index == root.mod-cursor ? #ffffff : #bbbbbb;
+                stroke-width: 1.5px;
+                MoveTo { x: 0; y: 18 - level * 0.16; }
+                LineTo { x: parent.width / 1px; y: 18 - root.mod-levels[mod(index + 1, root.mod-levels.length)] * 0.16; }
+            }
+            if !root.function-edit : Rectangle {
+                x: 1px; width: parent.width - 2px;
+                height: 1px + (parent.height - 3px) * level / 100;
+                y: parent.height - self.height - 1px;
+                background: index == root.mod-cursor ? #ffffff : #999999;
+            }
+        }
+    }
+    if root.sequence-view : Rectangle {
+        x: 8px; y: 70px; width: 193px; height: 27px; background: #202020;
+        Text { x: 2px; y: 1px; text: root.sequence-source; font-size: 9px; color: #eeeeee; }
+        Text { x: 2px; y: 13px; text: root.sequence-count; font-size: 9px; color: #cccccc; }
+        for pitch[i] in root.sequence-notes : Rectangle {
+            x: 48px + i * 9px; width: 9px; height: 27px;
+            background: i == root.sequence-cursor ? #595959 : mod(i, 4) == 0 ? #303030 : #181818;
+            if pitch >= 0 : Rectangle {
+                x: 1px; width: 7px; height: 3px;
+                y: 2px + 17px * (root.sequence-high - pitch) / max(1, root.sequence-high - root.sequence-low);
+                background: #eeeeee;
+            }
+            if pitch == -1 : Rectangle { x: 3px; y: 20px; width: 3px; height: 1px; background: #999999; }
+            if i == root.sequence-cursor : Rectangle { x: 0px; y: 0px; width: 9px; height: 24px; border-width: 1px; border-color: #ffffff; }
+            if i + root.sequence-start == root.sequence-playing : Rectangle { y: 25px; height: 2px; width: 9px; background: #ffffff; }
+            TouchArea { clicked => { root.select-step(i + root.sequence-start); } }
+        }
+    }
+    if !root.sequence-view && !root.xy-pad && !root.meters && !root.step-mod && !root.live-overview && !root.instrument-monitor && !root.modulation-monitor && !root.scene-monitor : Field { x: 8px; y: 90px; width: 193px; height: 18px; label: root.third-name; value: root.third-value; selected: root.choosing-range && root.range-field == 2; }
+    if root.morphing && root.morph-position >= 0 : Rectangle {
+        x: 8px; y: 108px; width: 193px; height: 10px;
+        Text { x: 0px; text: "A"; width: 10px; color: #eeeeee; font-size: 9px; }
+        Rectangle {
+            x: 12px; y: 4px; width: 169px; height: 3px; background: #656565;
+            Rectangle { x: 0px; width: marker.x; height: parent.height; background: #bbbbbb; }
+            marker := Rectangle {
+                x: (parent.width - self.width) * root.morph-position / 100;
+                y: -2px; width: 3px; height: 7px; background: #ffffff;
+            }
+        }
+        Text { x: 183px; width: 10px; text: "B"; color: #eeeeee; font-size: 9px; horizontal-alignment: right; }
+    }
+    if root.morphing && root.touch-morph : PadSurface {
+        x: 8px; y: 47px; width: 193px; height: 70px;
+        position(x,y) => { root.move-pad(x,y); }
+    }
+    SmallButton { x: 224px; y: 48px; width: 24px; height: 18px; label: "▲"; held(down) => { root.button-input(0, down, true); } pressed => { root.button(0); } }
+    SmallButton { x: 205px; y: 70px; width: 20px; height: 18px; label: "◀"; held(down) => { root.button-input(2, down, true); } pressed => { root.button(2); } }
+    SmallButton { x: 228px; y: 70px; width: 20px; height: 18px; label: "▶"; held(down) => { root.button-input(3, down, true); } pressed => { root.button(3); } }
+    SmallButton { x: 224px; y: 90px; width: 24px; height: 18px; label: "▼"; held(down) => { root.button-input(1, down, true); } pressed => { root.button(1); } }
+
+    SmallButton { x: 8px; y: 119px; width: 44px; height: 19px; label: (root.mapping-open || root.chain-open) ? "Done" : (root.scene-copy || root.scene-groups) ? "Cancel" : root.scene-blend ? "Done" : root.xy-pad ? "Done" : root.step-mod ? "Done" : root.gesture-recording ? "Loop" : root.choosing-range ? "Done" : root.custom-scale ? "Done" : root.naming ? "Done" : root.morphing ? "Cancel" : (root.preset || root.library) ? "Back" : root.tools-open ? "Done" : root.editing ? root.editor-action : root.playing ? "Pause" : "Play"; held(down) => { root.button-input(5, down, true); } pressed => { root.button(5); } }
+    if !root.scene-copy && !root.chain-running : SmallButton { x: 56px; y: 119px; width: 44px; height: 19px; label: root.scene-groups ? "Only" : (root.mapping-open || root.chain-open) ? "Add" : root.scene-blend ? "A 0%" : root.xy-pad ? "Center" : root.step-mod ? "Len −" : root.gesture-recording ? "−" + (20 * root.gesture-step-size) : root.choosing-range ? "All" : root.custom-scale ? "Toggle" : root.naming ? "" : root.morphing ? "A 0%" : root.library ? "Save copy" : root.preset ? "Save" : root.tools-open ? "Undo" : root.editing ? "Note/rest" : "Voice"; held(down) => { root.button-input(6, down, true); } pressed => { root.button(6); } }
+    if !root.chain-running && !root.scene-copy && !root.xy-pad && (!root.choosing-range || root.range-field < 2) : SmallButton { x: 104px; y: 119px; width: 44px; height: 19px; label: root.scene-groups ? "All" : (root.mapping-open || root.chain-open) ? "Remove" : root.field-name == "Capture mix" ? "Scope −" : root.field-name == "Control rate" ? "CV out" : root.scene-blend ? "B 100%" : root.step-mod ? "−10" : root.gesture-recording ? "−" + (5 * root.gesture-step-size) : root.choosing-range ? "−16" : root.custom-scale ? "Root only" : root.naming ? "" : root.morphing ? "B 100%" : (root.preset || root.library) ? "Load" : root.tools-open ? "Redo" : root.editing-levels ? (root.next-name == "Ratchets" ? "−1" : "−10") : root.editing ? (root.next-name == "Sample" ? "Slot -" : "Model -") : root.muted ? "Unmute" : "Mute"; held(down) => { root.button-input(7, down, true); } pressed => { root.button(7); } }
+    if !root.scene-groups && !root.scene-copy && !root.xy-pad && (!root.choosing-range || root.range-field < 2) : SmallButton { x: 152px; y: 119px; width: 44px; height: 19px; label: root.mapping-open ? (root.mapping-fine ? "Coarse" : "Fine") : root.chain-open ? (root.field-name == "Written patterns" && !root.chain-running ? "Store" : "Recall") : root.scene-blend ? "−20" : root.step-mod ? "+10" : root.gesture-recording ? "+" + (5 * root.gesture-step-size) : root.choosing-range ? "+16" : root.custom-scale ? "Minor" : root.naming ? "" : root.morphing ? "Mode" : (root.preset || root.library) ? "Name" : root.tools-open ? "Revert" : root.editing-levels ? (root.next-name == "Ratchets" ? "+1" : "+10") : root.editing ? (root.next-name == "Sample" ? "Slot +" : "Model +") : root.field-name == "Control rate" ? "Inputs" : root.field-name == "Recall bars" ? "Chain" : root.field-name == "Capture mix" ? "Scope +" : root.field-name == "Recall mix" ? "Blend" : "Mutate"; held(down) => { root.button-input(8, down, true); } pressed => { root.button(8); } }
+    if !root.scene-groups && !root.scene-copy && !root.xy-pad : SmallButton { x: 200px; y: 119px; width: 48px; height: 19px; label: root.mapping-open ? "Save" : root.chain-open ? (root.chain-running ? "Stop" : "Start") : root.scene-blend ? "+20" : root.step-mod ? "Len +" : root.gesture-recording ? "+" + (20 * root.gesture-step-size) : root.choosing-range ? "Tools" : root.custom-scale ? "" : root.naming ? "" : root.morphing ? "Apply" : root.library ? (root.library-title == "Projects" ? "" : root.library-title == "Instruments" ? "Patterns" : "Instr.") : root.preset ? "Vary" : root.tools-open ? "Commit" : root.editing ? "Save" : root.field-name == "Capture mix" ? "Groups" : root.field-name == "Recall mix" ? "Copy" : root.frozen ? "Unfreeze" : "Freeze"; held(down) => { root.button-input(9, down, true); } pressed => { root.button(9); } }
+    if root.xy-pad : SmallButton { x: 104px; y: 119px; width: 44px; height: 19px; label: root.xy-recording ? "Loop" : "Record"; held(down) => { root.button-input(7, down, true); } pressed => { root.button(7); } }
+    if root.xy-pad && root.xy-has-loop && !root.xy-recording : SmallButton { x: 152px; y: 119px; width: 44px; height: 19px; label: "Overdub"; held(down) => { root.button-input(8, down, true); } pressed => { root.button(8); } }
+    if root.xy-pad && root.xy-has-loop && !root.xy-recording : SmallButton { x: 200px; y: 119px; width: 44px; height: 19px; label: root.xy-playing ? "Hold" : "Play"; held(down) => { root.button-input(9, down, true); } pressed => { root.button(9); } }
+    if root.can-choose-view && root.view-cursor < 0 : TouchArea {
+        x: 8px; y: 2px; width: min(105px, transport-label.x - 10px); height: 22px;
+        clicked => { root.open-views(); }
+    }
+    if root.view-cursor >= 0 : Rectangle {
+        x: 0px; y: 27px; width: 256px; height: 117px; background: #141414;
+        TouchArea {}
+        for label[i] in root.view-names : Rectangle {
+            x: 8px + mod(i,2) * 122px; y: 3px + floor(i / 2) * 21px;
+            width: 118px; height: 19px; background: i == root.view-cursor ? #dddddd : #303030;
+            Text { x: 6px; text: label; vertical-alignment: center;
+                color: i == root.view-cursor ? #141414 : #eeeeee; font-size: 11px; }
+            TouchArea { clicked => { root.choose-view(i); } }
+        }
+        SmallButton { x: 8px; y: 92px; width: 62px; height: 19px; label: "Back"; pressed => { root.button(4); } }
+        SmallButton { x: 186px; y: 92px; width: 62px; height: 19px; label: "OK: Open"; pressed => { root.button(11); } }
+    }
+}

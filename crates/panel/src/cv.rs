@@ -1,0 +1,121 @@
+//! A software CV/gate adapter. Each datagram is one complete input sample.
+use crate::controls::Controls;
+use music::control_input::InputValue;
+use std::net::{SocketAddr, UdpSocket};
+
+pub fn send(address: SocketAddr, input: u8, value: &str, gate: bool) -> crate::Result {
+    if !(1..=8).contains(&input) {
+        return Err("input must be 1–8".into());
+    }
+    let (kind, mv) = if gate {
+        (
+            b'G',
+            match value {
+                "high" => 1,
+                "low" => 0,
+                _ => return Err("gate must be high or low".into()),
+            },
+        )
+    } else {
+        let mv = (value.parse::<f64>()? * 1000.0).round();
+        if !(f64::from(i16::MIN)..=f64::from(i16::MAX)).contains(&mv) {
+            return Err("voltage must fit in signed 16-bit millivolts".into());
+        }
+        (b'V', mv as i16)
+    };
+    let [hi, lo] = mv.to_be_bytes();
+    let local = if address.is_ipv4() {
+        "0.0.0.0:0"
+    } else {
+        "[::]:0"
+    };
+    UdpSocket::bind(local)?.send_to(&[kind, input, hi, lo], address)?;
+    Ok(())
+}
+
+/// Compact manual levels and frame-stamped levels from another simulated adapter.
+fn decode(bytes: &[u8]) -> Option<(u8, InputValue, Option<u64>)> {
+    let port = *bytes.get(1)?;
+    if !(1..=8).contains(&port) {
+        return None;
+    }
+    let (level, frame) = match bytes {
+        [b'V', _, hi, lo] => (InputValue::Millivolts(i16::from_be_bytes([*hi, *lo])), None),
+        [b'G', _, 0, level @ 0..=1] => (InputValue::Gate(*level != 0), None),
+        [kind, _, rest @ ..] if rest.len() == 16 => {
+            let frame = u64::from_be_bytes(rest[..8].try_into().ok()?);
+            let level = match (kind, &rest[8..]) {
+                (b'V', [a, b, c, d, 0, 0, 0, 0]) => {
+                    InputValue::Millivolts(i32::from_be_bytes([*a, *b, *c, *d]).try_into().ok()?)
+                }
+                (b'G', [level @ 0..=1, 0, 0, 0, 0, 0, 0, 0]) => InputValue::Gate(*level != 0),
+                _ => return None,
+            };
+            (level, Some(frame))
+        }
+        _ => return None,
+    };
+    Some((port, level, frame))
+}
+
+pub fn poll(
+    socket: &UdpSocket,
+    controls: &mut Controls,
+    parameters: &crate::audio::Parameters,
+    status: &mut crate::input::ReceiverStatus,
+) -> bool {
+    let mut newest = None;
+    let changed = crate::input::receive::<19>(socket, status, |bytes| {
+        let (port, signal, frame) = decode(bytes)?;
+        if frame.is_some() {
+            newest = frame;
+        }
+        parameters.set_input_level(usize::from(port - 1), signal);
+        let mut changed = false;
+        for i in 0..controls.input_mappings.len() {
+            let mapping = controls.input_mappings[i];
+            if let Some(value) = mapping.value(port, signal) {
+                controls.set_parameter(mapping.parameter, usize::from(mapping.channel - 1), value);
+                changed = true;
+            }
+        }
+        Some(changed)
+    });
+    if newest.is_some() {
+        status.last_source_frame = newest;
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn adapter_levels_accept_signed_voltage_and_validate_reserved_bytes() {
+        let mut msg = [0; 18];
+        msg[0] = b'V';
+        msg[1] = 8;
+        msg[2..10].copy_from_slice(&1234u64.to_be_bytes());
+        msg[10..14].copy_from_slice(&(-2700i32).to_be_bytes());
+        assert_eq!(
+            decode(&msg),
+            Some((8, InputValue::Millivolts(-2700), Some(1234)))
+        );
+        msg[17] = 1;
+        assert_eq!(decode(&msg), None);
+        msg[17] = 0;
+        msg[10..14].copy_from_slice(&40000i32.to_be_bytes());
+        assert_eq!(decode(&msg), None);
+        msg[0] = b'G';
+        msg[10..14].fill(0);
+        msg[10] = 1;
+        assert_eq!(decode(&msg), Some((8, InputValue::Gate(true), Some(1234))));
+        msg[10] = 2;
+        assert_eq!(decode(&msg), None);
+        assert_eq!(
+            decode(&[b'G', 1, 0, 0]),
+            Some((1, InputValue::Gate(false), None))
+        );
+        assert_eq!(decode(&[b'V', 0, 0, 0]), None);
+    }
+}

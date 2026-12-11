@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Enable ALSA sequencer testing in a named Flipper OS emulator instance.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if (( $# < 1 || $# > 2 )); then
+    echo "Usage: scripts/emu-midi INSTANCE [BUILT_KERNEL_TREE]" >&2
+    exit 2
+fi
+instance=$1
+tree=${2:-.local/midi-kernel-2517/src}
+guest() { scripts/flipper-emu ssh -n "$instance" -- "$1"; }
+if guest 'test -c /dev/snd/seq || { sudo modprobe snd-seq 2>/dev/null && sudo udevadm settle && test -c /dev/snd/seq; }'; then
+    guest 'ls -l /dev/snd/seq'
+    exit 0
+fi
+release=$(guest 'uname -r')
+if [[ ! -f "$tree/include/config/kernel.release" || $(cat "$tree/include/config/kernel.release") != "$release" ]]; then
+    echo "Provide a kernel tree with sequencer modules built for $release. See docs/Development.md." >&2
+    exit 1
+fi
+modules=(sound/core/snd-seq-device.ko sound/core/seq/snd-seq.ko)
+for module in "${modules[@]}"; do
+    test -f "$tree/$module" || { echo "Missing $tree/$module" >&2; exit 1; }
+done
+stage=$(guest 'mktemp -d /tmp/pg-midi.XXXXXXXX')
+[[ $stage =~ ^/tmp/pg-midi\.[[:alnum:]]+$ ]]
+trap 'guest "rm -f $stage/snd-seq-device.ko $stage/snd-seq.ko && rmdir $stage" >/dev/null' EXIT
+for module in "${modules[@]}"; do
+    scripts/flipper-emu push -n "$instance" "$tree/$module" "$stage/${module##*/}"
+done
+guest "sudo modprobe snd-hrtimer && { test -d /sys/module/snd_seq_device || sudo insmod $stage/snd-seq-device.ko; } && { test -d /sys/module/snd_seq || sudo insmod $stage/snd-seq.ko; } && sudo udevadm settle && test -c /dev/snd/seq && ls -l /dev/snd/seq"

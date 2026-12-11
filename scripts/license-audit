@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=${1:-x86_64-unknown-linux-gnu}
+case "$target" in
+    x86_64-unknown-linux-gnu) features=() ;;
+    aarch64-unknown-linux-gnu) features=(--no-default-features --features flipper) ;;
+    *) printf 'Unsupported audit target %s\n' "$target" >&2; exit 2 ;;
+esac
+scripts/cargo-local tree --locked --edges normal,build --prefix none --format '{p}|{l}' \
+    --target "$target" "${features[@]}" | sort -u | python3 scripts/license-policy.py

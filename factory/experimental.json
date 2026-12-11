@@ -1,0 +1,207 @@
+{
+  "version": 2,
+  "name": "Experimental",
+  "input_mappings": [
+    {"input": 1, "channel": 1, "parameter": "transport.tempo", "output": [100, 180], "kind": "cv", "millivolts": [0, 5000]},
+    {"input": 1, "channel": 4, "parameter": "voice.pan", "output": [-100, 100], "kind": "cv", "millivolts": [0, 5000]},
+    {"input": 1, "channel": 1, "parameter": "voice.mute", "output": [0, 1], "kind": "gate"}
+  ],
+  "assignments": [
+    "voice.harmonics",
+    "voice.morph"
+  ],
+  "macros": [
+    {
+      "name": "Fracture",
+      "enabled": true,
+      "value": 0,
+      "bindings": [
+        {
+          "enabled": true,
+          "voice": 0,
+          "target": "mix.drive",
+          "start": 0,
+          "end": 65,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 0,
+          "target": "voice.aux",
+          "start": 38,
+          "end": 82,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 1,
+          "target": "voice.harmonics",
+          "start": 57,
+          "end": 92,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 2,
+          "target": "voice.timbre",
+          "start": 48,
+          "end": 85,
+          "curve": "Linear"
+        }
+      ]
+    },
+    {
+      "name": "Space fold",
+      "enabled": true,
+      "value": 0,
+      "bindings": [
+        {
+          "enabled": true,
+          "voice": 0,
+          "target": "voice.pan",
+          "start": 32,
+          "end": 12,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 1,
+          "target": "voice.pan",
+          "start": 78,
+          "end": 93,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 2,
+          "target": "voice.decay",
+          "start": 77,
+          "end": 94,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 3,
+          "target": "voice.reverb_send",
+          "start": 100,
+          "end": 45,
+          "curve": "Linear"
+        }
+      ]
+    }
+  ],
+  "performance": {
+    "seed": 197,
+    "tempo": 111,
+    "lengths": [
+      11,
+      17,
+      13,
+      19
+    ],
+    "channels": [
+      {
+        "engine": 17,
+        "gain": 44,
+        "pan": -35,
+        "harmonics": 45,
+        "timbre": 62,
+        "morph": 55,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "shaping": {
+          "decay": 40,
+          "lpg": 43,
+          "aux": 38,
+          "fm": 0
+        }
+      },
+      {
+        "engine": 18,
+        "gain": 39,
+        "pan": 57,
+        "harmonics": 57,
+        "timbre": 69,
+        "morph": 62,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "shaping": {
+          "decay": 67,
+          "lpg": 60,
+          "aux": 0,
+          "fm": 0
+        }
+      },
+      {
+        "engine": 5,
+        "gain": 55,
+        "pan": -20,
+        "harmonics": 62,
+        "timbre": 48,
+        "morph": 77,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "shaping": {
+          "decay": 77,
+          "lpg": 57,
+          "aux": 0,
+          "fm": 65
+        }
+      },
+      {
+        "engine": 20,
+        "gain": 49,
+        "pan": 26,
+        "harmonics": 72,
+        "timbre": 66,
+        "morph": 32,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": true,
+        "shaping": {
+          "decay": 84,
+          "lpg": 54,
+          "aux": 0,
+          "fm": 0
+        }
+      }
+    ],
+    "routes": [
+      [{"source":"Chaos","target":"voice.timbre","depth":32,"beats":2}, {}],
+      [{"source":"MacroA","target":"voice.fm","depth":35,"unipolar":true}, {}],
+      [{"source":"MacroB","target":"voice.pan","depth":45,"unipolar":true}, {}],
+      [{"source":"Envelope","target":"voice.morph","depth":45,"unipolar":true,"beats":4}, {}]
+    ],
+    "bass": null,
+    "master": 76,
+    "delay": 62,
+    "reverb": 46,
+    "running": true,
+    "offsets": [
+      0,
+      3,
+      1,
+      5
+    ],
+    "meter": {
+      "beats": 7,
+      "unit": "Eighth"
+    },
+    "key": {
+      "root": 6,
+      "scale": "Phrygian"
+    }
+  }
+}

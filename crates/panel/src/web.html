@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holding Pattern · Ensemble editor</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 "DejaVu Sans",sans-serif;color:#f1eee4;background:#191b19;--line:#50544b;--accent:#beefa2}
+*{box-sizing:border-box}body{margin:0}main,header{max-width:1120px;margin:auto;padding:24px clamp(16px,4vw,48px)}
+header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+header strong{letter-spacing:.03em}#connection{font-size:.85rem;color:var(--accent)}
+h1{font-size:clamp(2.3rem,6vw,4.6rem);line-height:1.03;letter-spacing:-.05em;margin:.45em 0 .55em}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:28px}
+button,select,input{font:inherit;color:inherit}button,select,input[type=number]{border:1px solid var(--line);background:#242722;border-radius:5px;padding:8px 12px}
+button{cursor:pointer}button[aria-pressed=true]{color:#16200f;background:var(--accent);border-color:var(--accent)}
+#group{font-size:1.05rem;margin-left:.65em}#fields{margin-top:18px;border-top:2px solid var(--line)}
+.row{display:grid;grid-template-columns:1fr minmax(180px,34%);gap:20px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+.row label{font-weight:600}.row small{display:block;color:#c0c3b7;font-size:.8rem;font-weight:400;margin-top:3px}
+.control{display:flex;align-items:center;gap:10px}.control select{width:100%}input[type=range]{flex:1;min-width:25px;accent-color:var(--accent)}
+input[type=number]{width:6em;font-family:monospace}input[type=checkbox]{height:24px;width:24px;accent-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:600px){.row{grid-template-columns:1fr;gap:8px}header,main{padding:16px}.row small{font-size:.85rem}}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:5px;margin:14px 0 24px}
+#grid button{padding:6px 3px;line-height:1.3}
+#grid button[aria-current=step]{box-shadow:inset 0 -3px #fca94c}
+#grid small{display:block;font-size:.72rem}
+#step-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px}
+#step-fields label{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+#step-fields input,#step-fields select{width:100%}
+#sequence{margin:18px 0;padding:15px 0;border-top:2px solid var(--line)}
+#range-actions{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:12px 0}
+#range-actions label{display:grid;gap:4px}
+#mode{margin-left:.7em}
+.route-row{display:grid;grid-template-columns:1fr 1.45fr 1.45fr;align-items:center;gap:7px;padding:5px 0;border-bottom:1px solid var(--line)}
+.route-row button{text-align:left;height:100%}
+#route-controls{border:0;margin:0;padding:0}
+#route-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin:14px 0}
+#route-fields label{display:grid;align-content:start;gap:4px;font-size:.9rem}
+#route-fields input,#route-fields select{width:100%}
+@media(max-width:600px){.route-row{grid-template-columns:1fr 1fr}.route-row strong{grid-column:1/-1}}
+#macro-editor{margin:20px 0}#macro-controls{border:0;margin:12px 0;padding:0;min-width:0}
+#macro-fields,#macro-fields fieldset,#note-fields fieldset,#cv-fields fieldset{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr))}
+#macro-fields{margin-bottom:16px}#macro-fields>div,#macro-fields fieldset{grid-column:1/-1}
+#macro-fields fieldset,#note-fields fieldset,#cv-fields fieldset{min-width:0;border:1px solid var(--line);padding:12px}
+#macro-fields label,#note-fields label{display:grid;align-content:start;gap:4px}
+#note-fields input,#macro-fields select,#macro-fields input:not([type=checkbox]){width:100%;min-width:0}
+#macro-fields input[type=text]{background:#242722;border:1px solid var(--line);border-radius:5px;padding:8px}
+#scene-slots,.scene-actions{display:flex;gap:9px;flex-wrap:wrap;align-items:end;margin:14px 0}
+.scene-actions label:not([hidden]){display:grid;gap:4px}
+.diagnostic-list{display:grid;grid-template-columns:minmax(9em,1fr) minmax(6em,1fr);max-width:36em;font-variant-numeric:tabular-nums}
+.diagnostic-list dt,.diagnostic-list dd{margin:0;padding:6px 0;border-bottom:1px solid var(--line)}.diagnostic-list dd{text-align:right;overflow-wrap:anywhere}
+#clock-fields,#mapping-fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));border:0;margin:12px 0;padding:0}
+#clock-fields label:not([hidden]),#mapping-fields label{display:grid;align-content:start;gap:4px}#clock-fields select,#mapping-fields input,#mapping-fields select{width:100%;min-width:0}
+#note-fields fieldset,#cv-fields fieldset{margin:12px 0;align-items:end}#note-form .scene-actions,#cv-form .scene-actions{margin-top:16px}
+#sample-library audio{display:block;max-width:100%;margin:15px 0}#sample-upload label{display:block;margin:12px 0}
+#sample-file{max-width:100%}#sample-download{color:var(--accent)}
+</style>
+<header><strong>Holding Pattern</strong><span id="connection" role="status">Connecting…</span></header>
+<main><h1 id="project">Ensemble</h1>
+<nav id="channels" aria-label="Instrument channels"></nav>
+<label for="group">Controls</label><select id="group"></select>
+<section id="fields" aria-label="Parameters"></section>
+<section id="sequence" hidden aria-label="Sequence">
+<label for="mode">Part</label><select id="mode"><option value="generated">Generator</option><option value="written">Written phrase</option></select>
+<p id="part-info"></p><div id="grid" aria-label="Sequence steps"></div>
+<h2 id="step-heading"></h2><div id="step-fields"></div>
+<details id="range"><summary>Phrase range tools</summary>
+<div id="range-actions"><label>First step<input type="number" id="first" min="1" value="1"></label>
+<label>Last step<input type="number" id="last" min="1" value="1"></label>
+<label>Adjustment<select id="adjustment"></select></label>
+<button id="decrease">Down</button><button id="increase">Up</button></div></details>
+<p role="status" id="step-error"></p></section>
+<section hidden id="routing" aria-label="Modulation matrix"><h2>Modulation matrix</h2><div id="route-matrix"></div>
+<h2 id="route-heading"></h2><p id="route-offset"></p><form id="route-form"><fieldset id="route-controls">
+<div id="route-fields"></div><button id="route-apply">Apply route</button> <button type="button" id="route-reload">Reload route</button>
+</fieldset></form><p role="status" id="route-message"></p></section>
+<section hidden id="macro-editor" aria-label="Performance macros"><label>Macro bank <select id="macro-bank"><option>A</option><option>B</option></select></label>
+<form id="macro-form"><fieldset id="macro-controls"><div id="macro-fields"></div>
+<button>Apply mappings</button> <button id="macro-perform" type="submit">Apply and perform</button>
+<button type="button" id="macro-reload">Reload bank</button></fieldset></form><p role="status" id="macro-message"></p></section>
+<section id="scene-editor" hidden aria-label="Scenes"><h2>Scenes</h2>
+<div id="scene-slots" aria-label="Scene slots"></div><p id="scene-status"></p>
+<div class="scene-actions"><label>Capture groups<select id="scene-scope"></select></label><button id="scene-capture">Capture</button></div>
+<div class="scene-actions"><label>Recall timing<select id="scene-timing"></select></label><label id="scene-bars-label">Bars<input type="number" id="scene-bars" min="1" required></label><button id="scene-recall">Recall</button></div>
+<div class="scene-actions"><label>Copy to<select id="scene-destination"></select></label><button id="scene-copy">Copy scene</button></div>
+<p role="status" id="scene-message"></p>
+<details id="chain"><summary>Scene chain</summary>
+<p id="chain-playback"></p><form id="chain-form"><fieldset id="chain-controls">
+<label>Chain step <select id="chain-step"></select></label>
+<div class="scene-actions" id="chain-tools"></div><div class="scene-actions" id="chain-fields"></div>
+<button id="chain-apply">Apply chain</button> <button type="button" id="chain-reload">Reload chain</button>
+</fieldset></form><button id="chain-start">Start on next bar</button> <button id="chain-stop">Stop chain</button>
+<p role="status" id="chain-message"></p></details></section>
+<section id="clock-editor" hidden aria-label="Clock output routing"><h2>Clock output routing</h2>
+<form id="clock-form"><fieldset id="clock-fields"><label>Clock source <select id="clock-mode"><option value="adapter">Adapter defaults</option><option value="project">This project</option><option value="off">Off</option></select></label>
+<label>Output port <select id="clock-port"></select></label><label>Pulses per quarter <select id="clock-resolution"></select></label></fieldset>
+<p id="clock-destination"></p><div class="scene-actions"><button id="clock-apply">Apply clock routing</button><button id="clock-reload" type="button">Reload routing</button></div></form><p id="clock-message" role="status"></p></section>
+<section id="note-editor" hidden aria-label="Pitch and trigger routing"><h2>Pitch and trigger routing</h2>
+<form id="note-form"><label>Routing source <select id="note-source"><option value="host">Adapter defaults</option><option value="project">This project</option></select></label>
+<p id="note-destination"></p><div id="note-fields"></div>
+<div class="scene-actions"><button type="button" id="note-add">Add output pair</button>
+<button id="note-apply">Apply routing</button> <button type="button" id="note-reload">Reload routing</button></div></form>
+<p role="status" id="note-message"></p></section>
+<section id="cv-editor" hidden aria-label="Continuous CV routing"><h2>Continuous CV routing</h2>
+<form id="cv-form"><label>Routing source <select id="cv-source"><option value="host">Adapter defaults</option><option value="project">This project</option></select></label>
+<p id="cv-destination"></p><div id="cv-fields"></div>
+<div class="scene-actions"><button type="button" id="cv-add">Add CV output</button>
+<button id="cv-apply">Apply routing</button> <button type="button" id="cv-reload">Reload routing</button></div></form>
+<p role="status" id="cv-message"></p></section>
+<section id="mapping-editor" hidden aria-label="CV and gate mappings"><h2>CV and gate mappings</h2>
+<label>Mapping <select id="mapping-slot"></select></label>
+<div class="scene-actions"><button id="mapping-add">Add mapping</button><button id="mapping-remove">Remove mapping</button></div>
+<form id="mapping-form"><fieldset id="mapping-fields"></fieldset>
+<button id="mapping-apply">Apply mappings</button> <button type="button" id="mapping-reload">Reload mappings</button></form><p id="mapping-status" role="status"></p></section>
+<section id="midi-mapping-editor" hidden aria-label="MIDI controller mappings"><h2>MIDI controller mappings</h2>
+<label>Mapping <select id="midi-mapping-slot"></select></label>
+<div class="scene-actions"><button id="midi-mapping-add">Add mapping</button><button id="midi-mapping-remove">Remove mapping</button></div>
+<form id="midi-mapping-form"><fieldset id="midi-mapping-fields"></fieldset>
+<button id="midi-mapping-apply">Apply mappings</button> <button type="button" id="midi-mapping-reload">Reload mappings</button></form><p id="midi-mapping-status" role="status"></p></section>
+<section id="osc-mapping-editor" hidden aria-label="OSC address mappings"><h2>OSC address mappings</h2>
+<label>Mapping <select id="osc-mapping-slot"></select></label>
+<div class="scene-actions"><button id="osc-mapping-add">Add mapping</button><button id="osc-mapping-remove">Remove mapping</button></div>
+<form id="osc-mapping-form"><fieldset id="osc-mapping-fields"></fieldset>
+<button id="osc-mapping-apply">Apply mappings</button> <button type="button" id="osc-mapping-reload">Reload mappings</button></form><p id="osc-mapping-status" role="status"></p></section>
+<section id="project-transfer" hidden aria-label="Project transfer"><h2>Project transfer</h2>
+<p>Save on the panel before exporting. Each bundle includes the project and its user samples.</p>
+<label>Export from <select id="project-source"><option value="0">Last panel save</option></select></label>
+<a id="project-download" href="/api/projects/0" download="holding-pattern.pgbundle.tar">Download bundle</a>
+<form id="project-import"><label>Import into library slot <select id="project-target"></select></label>
+<label>Project bundle <input id="project-file" type="file" accept=".tar" required></label>
+<button>Import project</button></form><p role="status" id="project-message"></p></section>
+<section id="sample-library" hidden aria-label="Sample library"><h2>Sample library</h2>
+<p id="sample-assignment"></p><label>Sample slot <select id="sample-slot"></select></label>
+<div id="sample-playback" hidden><audio controls preload="none" id="sample-preview" aria-label="Preview sample"></audio>
+<div class="scene-actions"><button id="sample-assign">Use on this instrument</button><a id="sample-download">Download WAV</a></div></div>
+<form id="sample-upload" hidden><label>WAV file <input id="sample-file" type="file" accept=".wav,audio/wav" required></label>
+<label><input id="sample-normalize" type="checkbox"> Normalize peak</label><button>Import WAV</button></form>
+<p role="status" id="sample-message"></p></section>
+<section id="diagnostics" hidden aria-label="Playback diagnostics"><h2>Playback diagnostics</h2>
+<p id="audio-status"></p><dl class="diagnostic-list" id="stream-report"></dl><h2>System resources</h2><dl class="diagnostic-list" id="resource-report"></dl>
+<h2>External inputs</h2><div id="receiver-report"></div>
+<h2>Event queues</h2><dl class="diagnostic-list" id="queue-report"></dl></section></main>
+
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+let catalog = [], channel = 1, generation = 0, channelKey = "", controls = new Map(), writes = Promise.resolve(), pending = 0;
+const node = (tag, text) => { const n = document.createElement(tag); if (text != null) n.textContent = text; return n; };
+async function api(path, init) {
+  const r = await fetch(path, {cache:"no-store", ...init});
+  if (!r.ok) throw new Error("Request failed (" + r.status + ")");
+  return r.json();
+}
+let selectedStep = 0, lastView = null;
+const lanes = [
+  ["note","Note",0,127], ["accent","Accent (%)",0,100], ["chance","Chance (%)",0,100],
+  ["ratchets","Ratchets",1,4], ["gate","Gate (%)",0,100], ["duration","Duration (steps)",0,128],
+  ["velocity","Velocity",0,128], ["timing","Timing (pulses)",-12,12], ["glide_ms","Glide (ms)",0,250]
+];
+function pitch(n) {
+  return n ? ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"][n%12] + (Math.floor(n/12)-1) : "Rest";
+}
+function initSequence() {
+  for(const [field,title,min,max] of lanes) {
+    const label=node("label",title), input=node(field==="note"?"select":"input");
+    input.id="step-"+field;
+    if(field==="note") {
+      for(let n=0;n<=127;n++) if(!n || n>=24) {const o=node("option",pitch(n));o.value=n;input.append(o);}
+    } else { input.type="number"; input.min=min; input.max=max; input.step=1; }
+    input.onfocus=()=>{input.dataset.previous=input.value;};
+    input.onchange=()=>{
+      if(!lastView || !input.validity.valid || input.value==="") return;
+      const previous=Number(input.dataset.previous ?? lastView.steps[selectedStep][field]);
+      const value=Number(input.value);
+      input.dataset.previous=String(value);
+      send("step",{step:selectedStep+1,field,previous,value});
+    };
+    label.append(input);el("step-fields").append(label);
+  }
+  for(const [id,direction] of [["increase",1],["decrease",-1]]) el(id).onclick=()=>{
+    const start=el("first").valueAsNumber,end=el("last").valueAsNumber;
+    if(!Number.isInteger(start)||!Number.isInteger(end)||start<1||end<start||end>lastView.steps.length){
+      el("step-error").textContent="Select a range within the current phrase.";return;
+    }
+    send("range",{start,end,length:lastView.steps.length,tool:el("adjustment").value,direction});
+  };
+  el("mode").onchange=()=>send("written",el("mode").value==="written");
+}
+function sequence(s) {
+  if(el("sequence").hidden) return;
+  selectedStep=Math.min(selectedStep,s.steps.length-1);
+  el("mode").value=s.written?"written":"generated";
+  el("part-info").textContent=s.written ? s.steps.length+" steps" : "Generator playing. Choose Written phrase to edit the stored steps.";
+  for(const id of ["first","last"]){
+    const n=el(id);n.max=s.steps.length;if(Number(n.value)>s.steps.length)n.value=s.steps.length;
+  }
+  el("range").hidden=!s.written;
+  const grid=el("grid");
+  if(grid.children.length!==s.steps.length) {
+    grid.replaceChildren(...s.steps.map((_,i)=>{
+      const b=node("button");b.append(node("small",String(i+1)),node("span"));
+      b.onclick=()=>{selectedStep=i;sequence(lastView);};return b;
+    }));
+  }
+  s.steps.forEach((v,i)=>{
+    const b=grid.children[i]; b.lastChild.textContent=pitch(v.note);
+    if(s.playing_step===i+1) b.setAttribute("aria-current","step"); else b.removeAttribute("aria-current");
+    b.setAttribute("aria-label","Step "+(i+1)+" · "+pitch(v.note));b.setAttribute("aria-pressed",String(i===selectedStep));
+  });
+  el("step-heading").textContent="Step "+(selectedStep+1);
+  for(const [field] of lanes) {
+    const input=el("step-"+field);
+    input.disabled=!s.written;
+    if(input!==document.activeElement) {input.value=s.steps[selectedStep][field];input.dataset.previous=input.value;}
+  }
+}
+function showResources(r) {
+  const list=el("resource-report"), disk=r.project_storage;
+  const mib=n=>n==null?"Unavailable":(n/1048576).toLocaleString(undefined,{maximumFractionDigits:1})+" MiB";
+  renderMeasurements(list,[
+    ["Process CPU · one core = 100%",r.process_cpu_percent==null?"Sampling…":r.process_cpu_percent.toFixed(1)+"%"],
+    ["Resident memory",mib(r.resident_bytes)],["Project volume capacity",mib(disk?.total_bytes)],
+    ["Volume used",mib(disk?.used_bytes)],["Available to the panel",mib(disk?.available_bytes)]
+  ]);
+}
+function showDiagnostics(s) {
+  if(el("diagnostics").hidden)return;
+  const inputs=el("receiver-report");
+  if(!inputs.children.length)for(const label of ["OSC","Simulated CV/gate","MIDI"]){
+    const group=node("div"),dl=node("dl");dl.className="diagnostic-list";
+    group.append(node("h3",label),dl);inputs.append(group);
+  }
+  s.receivers.forEach((v,i)=>{
+    const state=v.setup_error?"Unavailable · "+v.setup_error:v.midi_port?"Listening · "+v.midi_port:v.address?"Listening · "+v.address:"Disabled";
+    if(i===2){renderMeasurements(inputs.children[i].lastChild,[["Receiver",state],["Channel controls",v.accepted-(v.transport_commands??0)],["Note messages",v.note_messages??0],["Transport commands",v.transport_commands??0],["Last transport",v.last_transport??"—"],["Queue drops",v.dropped],["Last event (µs)",v.last_midi_us??"—"]]);return;}
+    renderMeasurements(inputs.children[i].lastChild,[["Receiver",state],["Accepted datagrams",v.accepted],
+      ["Rejected datagrams",v.rejected],["Receive errors",v.receive_errors],
+      ...(v.last_source_frame===undefined?[]:[["Last sender frame",v.last_source_frame]])]);
+  });
+  renderMeasurements(el("queue-report"),s.queues.map(q=>[q.name,q.waiting+" / "+q.capacity]));
+  const r=s.audio, list=el("stream-report");
+  el("audio-status").textContent=r?"Stereo output · "+(r.rate_hz/1000)+" kHz":"Audio output unavailable";
+  if(!r){list.replaceChildren();return;}
+  const rows=[
+    ["Bar and beat",s.transport_position?.join(".")??"Waiting for clock"],
+    ["Requested buffer",r.requested_frames==="default"?"Device default":r.requested_frames+" frames"],
+    ["Observed buffer",r.callbacks?r.observed_frames.join("–")+" frames":"Waiting for callback"],
+    ["Rendered Plaits voices",r.plaits_voices],["Active sample voices",r.sample_voices],["Active modulation routes",r.active_routes],
+    ["Callbacks",r.callbacks],["Rendered frames",r.frames],
+    ["Mean render time",r.mean_us.toFixed(1)+" µs"],["Maximum render time",r.max_us.toFixed(1)+" µs"],
+    ["Average render budget used",r.render_budget_pct.toFixed(2)+"%"],["Over-budget callbacks",r.over_budget],
+    ["CV clock output",clockEditor.description(s)],
+    ["MIDI output",r.midi_output.setup_error??r.midi_output.port??"Disabled"],
+    ["MIDI note ons / offs",[r.midi_output.note_ons,r.midi_output.note_offs].join(" / ")],
+    ["MIDI clocks / dropped batches / errors",[r.midi_output.clocks,r.midi_output.dropped,r.midi_output.errors].join(" / ")],
+    ["Clock packets sent / dropped / errors",[r.clock_output.sent,r.clock_output.dropped,r.clock_output.errors].join(" / ")],
+    ["Pitch / trigger output",r.note_output.config?r.note_output.config.address+" · "+(s.note_routes??r.note_output.config.routes).map(m=>"Ch "+m.channel+" → "+m.pitch_port+" / "+m.trigger_port+(m.gate_port?" · gate "+m.gate_port:"")).join(", "):"Off"],
+    ["Clock input",r.clock_input.setup_error??(r.clock_input.midi_port || r.clock_input.address ? (r.clock_input.midi_port ?? r.clock_input.address.join(" · port "))+" · "+(r.clock_input.tempo?r.clock_input.tempo+" BPM":"Waiting") : "Off")],
+    ["Clock input accepted / rejected / dropped / errors",[r.clock_input.accepted,r.clock_input.rejected,r.clock_input.dropped,r.clock_input.errors].join(" / ")],
+    ["Continuous CV output",r.cv_output.config?r.cv_output.config.address+" · "+(s.cv_routes??r.cv_output.config.routes).length+" routes":"Off"],
+    ["CV packets sent / dropped / errors",[r.cv_output.delivery.sent,r.cv_output.delivery.dropped,r.cv_output.delivery.errors].join(" / ")],
+    ["Note packets sent / dropped / errors",[r.note_output.delivery.sent,r.note_output.delivery.dropped,r.note_output.delivery.errors].join(" / ")],
+    ["Buffer underruns",r.underruns],["Stream errors",r.errors],
+    ["Peak since launch · L / R",r.peak.map(p=>p.toFixed(4)).join(" / ")]
+  ];
+  renderMeasurements(list,rows);
+}
+function renderMeasurements(list,rows){
+  if(!list.children.length)for(const [label] of rows)list.append(node("dt",label),node("dd"));
+  rows.forEach(([,v],i)=>{const output=list.children[2*i+1];if(output.textContent!==String(v))output.textContent=v;});
+}
+function windowRender(s) {
+  lastView=s;el("sequence").hidden=el("group").value!=="sequence";sequence(s);routing.show(s);macroEditor.show(s);sceneEditor.show(s);chainEditor.show(s);showDiagnostics(s);mappingEditor.show(s);midiMappingEditor.show(s);oscMappingEditor.show(s);noteEditor.show(s);cvEditor.show(s);clockEditor.show(s);sampleLibrary.show(s);
+  el("connection").textContent = "Connected";
+  el("project").textContent = s.project || "Untitled ensemble";
+  const key = JSON.stringify([channel, s.channels]);
+  if (key !== channelKey) {
+    channelKey = key;
+    el("channels").replaceChildren(...s.channels.map((name, i) => {
+      const b = node("button", (i + 1) + " · " + name);
+      b.setAttribute("aria-pressed", String(channel === i + 1));
+      b.onclick = () => { channel = i + 1; selectedStep=0; lastView=null; ++generation; build(); refresh(); };
+      return b;
+    }));
+  }
+  for (const [i, inputs] of controls) for (const input of inputs) {
+    if (input.matches(":active") || (input === document.activeElement && input.type === "number")) continue;
+    if (input.type === "checkbox") input.checked = Boolean(s.values[i]);
+    else input.value = s.values[i];
+  }
+}
+function write(i,value) { return send("parameter",{parameter:catalog[i].id,value}); }
+for(let slot=1;slot<=16;slot++){
+  for(const id of ["project-source","project-target"]){
+    const option=node("option","Project slot "+slot);option.value=slot;el(id).append(option);
+  }
+}
+el("project-source").onchange=()=>{el("project-download").href="/api/projects/"+el("project-source").value;};
+el("project-import").onsubmit=async event=>{
+  event.preventDefault();
+  const target=el("project-target").value,file=el("project-file"),button=event.target.querySelector("button");
+  if(button.disabled || !file.files.length)return;
+  const message=el("project-message");button.disabled=true;message.textContent="Importing project…";
+  try{
+    const r=await fetch("/api/projects/"+target,{method:"POST",body:file.files[0]});
+    if(!r.ok)throw Error(await r.text());
+    message.textContent="Imported "+await r.json()+" into slot "+target+". Open it from the panel project library.";
+    file.value="";
+  }catch(e){message.textContent=e.message;}
+  finally{button.disabled=false;}
+};
+async function send(endpoint, payload) {
+  el("step-error").textContent="";
+  const target = channel, seq = ++generation;
+  ++pending;
+  writes = writes.then(async () => {
+    try {
+      const s = await api("/api/channel/" + target + "/" + endpoint, {method:"POST",
+        headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+      if (seq === generation) windowRender(s);
+    } catch (e) {
+      el("connection").textContent = e.message;
+      if (seq===generation && (endpoint==="step" || endpoint==="range")) {
+        document.activeElement?.blur();
+        el("step-error").textContent="Phrase edit was rejected. Check the current value and try again.";
+      }
+    }
+    finally { --pending; }
+  });
+}
+function build() {
+  const seq = el("group").value==="sequence";
+  el("sequence").hidden=!seq || !lastView;
+  const mod=el("group").value==="routing";
+  el("routing").hidden=!mod;const macro=el("group").value==="macros";el("macro-editor").hidden=!macro;const scenes=el("group").value==="scenes";el("scene-editor").hidden=!scenes;const diagnostics=el("group").value==="diagnostics";el("diagnostics").hidden=!diagnostics;const mappings=el("group").value==="input-mappings";el("mapping-editor").hidden=!mappings;const osc=el("group").value==="osc-mappings";el("osc-mapping-editor").hidden=!osc;const midi=el("group").value==="midi-mappings";el("midi-mapping-editor").hidden=!midi;const library=el("group").value==="sample-library";el("sample-library").hidden=!library;const transfer=el("group").value==="project-transfer";el("project-transfer").hidden=!transfer;const cv=el("group").value==="cv-mappings";el("cv-editor").hidden=!cv;const notes=el("group").value==="note-mappings";el("note-editor").hidden=!notes;const clock=el("group").value==="clock-routing";el("clock-editor").hidden=!clock;el("fields").hidden=cv || clock || notes || transfer || seq || mod || macro || scenes || diagnostics || mappings || midi || osc || library;
+  controls = new Map(); const rows = [];
+  catalog.forEach((p, i) => {
+    if (p.id.split(".")[0] !== el("group").value) return;
+    const row = node("div"), box = node("div"), label = node("label", p.name);
+    row.className = "row"; box.className = "control";
+    label.append(node("small", p.description + (p.unit ? " · " + p.unit : "")));
+    let input; const inputs = [];
+    if (p.choices) {
+      input = node("select");
+      p.choices.forEach((name, n) => { const o = node("option", name); o.value = p.min + n; input.append(o); });
+    } else if (p.kind === "switch") {
+      input = node("input"); input.type = "checkbox";
+    } else {
+      input = node("input"); input.type = "range";
+      const num = node("input"); num.type = "number";
+      for (const n of [input,num]) { n.min = p.min; n.max = p.max; }
+      input.step = p.step; num.step = 1;
+      num.setAttribute("aria-label", p.name + " value");
+      input.oninput = () => { num.value = input.value; };
+      num.onblur = () => { refresh(); };
+      num.onchange = () => { if (num.value !== "" && num.validity.valid) write(i, num.valueAsNumber); };
+      inputs.push(num);
+    }
+    input.id = "p-" + i; label.htmlFor = input.id;
+    input.onchange = () => write(i, input.type === "checkbox" ? Number(input.checked) : Number(input.value));
+    inputs.unshift(input); controls.set(i, inputs); box.append(...inputs); row.append(label,box); rows.push(row);
+  });
+  el("fields").replaceChildren(...rows);
+}
+async function refresh() {
+  if (pending) return;
+  const seq = generation;
+  try {
+    if (!catalog.length) {
+      await routing.load();await macroEditor.load();await sceneEditor.load();
+      const tools = await api("/api/phrase-tools");
+      el("adjustment").replaceChildren(...tools.map(([id,name])=>{const o=node("option",name);o.value=id;return o;}));
+      catalog = await api("/api/parameters");
+      for (const g of new Set(catalog.map(p => p.id.split(".")[0]))) {
+        const o = node("option", g[0].toUpperCase() + g.slice(1)); o.value = g; el("group").append(o);
+      }
+      const seq = node("option","Sequence editor");seq.value="sequence";el("group").prepend(seq);
+      const mod=node("option","Modulation matrix");mod.value="routing";el("group").prepend(mod);
+      const m=node("option","Performance macros");m.value="macros";el("group").prepend(m);
+      const sc=node("option","Scenes");sc.value="scenes";el("group").prepend(sc);
+      await clockEditor.load();
+      const clock=node("option","Clock output routing");clock.value="clock-routing";el("group").prepend(clock);
+      const cv=node("option","Continuous CV routing");cv.value="cv-mappings";el("group").prepend(cv);
+      const outputs=node("option","Pitch and trigger routing");outputs.value="note-mappings";el("group").prepend(outputs);
+      const osc=node("option","OSC address mappings");osc.value="osc-mappings";el("group").prepend(osc);
+      const midi=node("option","MIDI controller mappings");midi.value="midi-mappings";el("group").prepend(midi);
+      const input=node("option","CV and gate mappings");input.value="input-mappings";el("group").prepend(input);
+      const transfer=node("option","Project transfer");transfer.value="project-transfer";el("group").prepend(transfer);
+      const lib=node("option","Sample library");lib.value="sample-library";el("group").prepend(lib);
+      const diag=node("option","Playback diagnostics");diag.value="diagnostics";el("group").prepend(diag);
+      el("group").value = "voice"; build();
+    }
+    const r = await fetch("/api/channel/" + channel, {cache:"no-store"});
+    if (seq !== generation) return;
+    if (r.status === 404 && channel !== 1) { channel = 1; ++generation; return refresh(); }
+    if (!r.ok) throw new Error();
+    const s = await r.json();
+    if(el("group").value==="sample-library")await sampleLibrary.refresh();
+    const resources=el("group").value==="diagnostics"?await api("/api/resources"):null;
+    if(seq===generation){windowRender(s);if(resources)showResources(resources);}
+  } catch { if (seq === generation) {el("connection").textContent = "Disconnected · retrying";el("audio-status").textContent="Waiting for connection";el("stream-report").replaceChildren();el("resource-report").replaceChildren();el("receiver-report").replaceChildren();el("queue-report").replaceChildren();} }
+}
+</script><script src="/modulation.js"></script><script src="/macros.js"></script><script src="/scenes.js"></script><script src="/chain.js"></script><script src="/mappings.js"></script><script src="/note-mappings.js"></script><script src="/clock-routing.js"></script><script src="/samples.js"></script><script>
+initSequence();
+el("group").onchange = () => { ++generation; build(); refresh(); };
+(async () => { for (;;) { await refresh(); await new Promise(done => setTimeout(done, el("sequence").hidden ? 500 : 120)); } })();
+</script>
+</html>

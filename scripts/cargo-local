@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Use the workspace-local toolchain when it exists, otherwise the configured host toolchain.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -x .local/cargo/bin/cargo ]]; then
+    export CARGO_HOME="$PWD/.local/cargo" RUSTUP_HOME="$PWD/.local/rustup"
+    export PATH="$CARGO_HOME/bin:$PATH"
+fi
+local_alsa="$PWD/.local/native-alsa"
+if [[ -f .local/sysroot/usr/lib/x86_64-linux-gnu/pkgconfig/alsa.pc ]]; then
+    mkdir -p "$local_alsa/pkgconfig" "$local_alsa/lib"
+    ln -sfn /usr/lib/x86_64-linux-gnu/libasound.so.2 "$local_alsa/lib/libasound.so"
+    sed "s|^prefix=/usr|prefix=$PWD/.local/sysroot/usr|; s|^libdir=.*|libdir=$local_alsa/lib|" \
+        .local/sysroot/usr/lib/x86_64-linux-gnu/pkgconfig/alsa.pc > "$local_alsa/pkgconfig/alsa.pc"
+    export PKG_CONFIG_PATH="$local_alsa/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    export LIBRARY_PATH="$local_alsa/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+fi
+exec cargo "$@"

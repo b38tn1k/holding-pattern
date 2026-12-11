@@ -1,0 +1,8 @@
+name = "Holding Pattern"
+icon = "icon.png"
+wayland = "./holding-pattern"
+size = "256x144"
+status = false
+audio = true
+apt = ["libasound2t64", "pipewire-alsa", "libfontconfig1", "fonts-dejavu-core", "libxkbcommon0", "libwayland-client0"]
+env = ["SLINT_BACKEND=winit-software"]

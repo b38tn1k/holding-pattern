@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.local/sysroot" && pwd)"
+exec "$root/usr/bin/aarch64-linux-gnu-gcc-13" --sysroot="$root" "$@"

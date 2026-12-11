@@ -1,0 +1,123 @@
+{
+  "version": 2,
+  "name": "Ambient",
+  "assignments": [
+    "mix.reverb",
+    "voice.morph"
+  ],
+  "performance": {
+    "seed": 117,
+    "tempo": 58,
+    "progression": {
+      "length": 4,
+      "bars": 4,
+      "chords": [
+        {"root": 0, "quality": "Minor7"},
+        {"root": 5, "quality": "Major"},
+        {"root": 2, "quality": "Minor7"},
+        {"root": 7, "quality": "Minor7"}
+      ]
+    },
+    "routes": [
+      [{"source":"Sine","target":"voice.timbre","depth":18,"beats":8}, {}],
+      [{}, {}],
+      [{"source":"Triangle","target":"voice.pan","depth":12,"beats":4}, {}],
+      [{"source":"Sine","target":"voice.morph","depth":-20,"beats":8}, {}]
+    ],
+    "lengths": [
+      53,
+      37,
+      32,
+      47
+    ],
+    "channels": [
+      {
+        "engine": 12,
+        "gain": 44,
+        "pan": -27,
+        "harmonics": 33,
+        "timbre": 49,
+        "morph": 62,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": true,
+        "mutations": 0,
+        "shaping": {
+          "decay": 100,
+          "lpg": 75,
+          "aux": 0,
+          "fm": 0
+        }
+      },
+      {
+        "engine": 20,
+        "gain": 41,
+        "pan": 50,
+        "harmonics": 72,
+        "timbre": 66,
+        "morph": 32,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": true,
+        "shaping": {
+          "decay": 96,
+          "lpg": 67,
+          "aux": 0,
+          "fm": 0
+        }
+      },
+      {
+        "engine": 16,
+        "gain": 46,
+        "pan": -39,
+        "harmonics": 40,
+        "timbre": 34,
+        "morph": 48,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "shaping": {
+          "decay": 100,
+          "lpg": 60,
+          "aux": 0,
+          "fm": 0
+        }
+      },
+      {
+        "engine": 19,
+        "gain": 48,
+        "pan": 30,
+        "harmonics": 41,
+        "timbre": 53,
+        "morph": 61,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": true,
+        "shaping": {
+          "decay": 98,
+          "lpg": 65,
+          "aux": 0,
+          "fm": 0
+        }
+      }
+    ],
+    "bass": null,
+    "master": 76,
+    "delay": 54,
+    "reverb": 78,
+    "running": true,
+    "key": {
+      "root": 2,
+      "scale": "Dorian"
+    }
+  }
+}

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Assemble the editable application and locked Rust dependencies for an offline build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p out
+stage="$(mktemp -d out/.source-XXXXXXXX)"
+trap 'rm -rf -- "$stage"' EXIT
+src="$stage/holding-pattern-source"
+mkdir -p "$src/.cargo" "$src/docs"
+cp -R crates factory packaging scripts "$src/"
+cp Cargo.toml Cargo.lock rust-toolchain.toml LICENSE README.md justfile upstream.lock "$src/"
+cp docs/{Attribution.md,Development.md,Upstreams.md,Project-format.md,*-LICENSE.txt} "$src/docs/"
+cp .cargo/config.toml "$src/.cargo/config.toml"
+
+# Cargo supplies the source definitions (including the pinned Plaits Git revision).
+# Its emitted path is relative to the development tree. Relocate it into the archive.
+if [[ -d vendor && -d packaging/flipctl && -d packaging/type2-runtime ]]; then
+    cp -R vendor "$src/"
+else
+    scripts/cargo-local vendor --locked --versioned-dirs "$src/vendor" > "$stage/vendor.toml"
+    sed 's|^directory = .*|directory = "vendor"|' "$stage/vendor.toml" >> "$src/.cargo/config.toml"
+
+    snapshot() {
+        local repo="$1" dest="$2" revision
+        shift 2
+        revision="$(awk -v repo="$repo" '$1 == repo {print $2}' upstream.lock)"
+        mkdir -p "$dest"
+        git -C ".local/upstream/$repo" archive "$revision" "$@" | tar -x -C "$dest"
+        printf '%s\n' "$revision" > "$dest/REVISION"
+    }
+    snapshot flipperdevices/flipctl-slint "$src/packaging/flipctl" \
+        LICENSE LICENSES 'third_party/flipctl-fonts/*/LICENSE*' tools/appimage/{bundle.py,AppRun.in,tools.lock}
+    snapshot AppImage/type2-runtime "$src/packaging/type2-runtime"
+fi
+
+# Runtime libraries are pinned independently of the Rust dependency graph.
+mkdir -p "$src/packaging/runtime-deps" .local/source-inputs
+while read -r name digest url; do
+    dest="$src/packaging/runtime-deps/$name"
+    if [[ ! -f "$dest" ]]; then
+        cached=".local/source-inputs/$name"
+        if ! printf '%s  %s\n' "$digest" "$cached" | sha256sum --check --status 2>/dev/null; then
+            curl -fL --retry 2 "$url" -o "$stage/download"
+            printf '%s  %s\n' "$digest" "$stage/download" | sha256sum --check --status
+            mv "$stage/download" "$cached"
+        fi
+        cp "$cached" "$dest"
+    fi
+    printf '%s  %s\n' "$digest" "$dest" | sha256sum --check --status
+done < packaging/runtime-sources.lock
+
+# Stable archive order, ownership and timestamps across clean builds.
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+    -I 'zstd -q -T2 -6' -cf "$stage/source.tar.zst" -C "$stage" holding-pattern-source
+mv "$stage/source.tar.zst" out/holding-pattern-source.tar.zst
+(cd out && sha256sum holding-pattern-source.tar.zst > holding-pattern-source.tar.zst.sha256)

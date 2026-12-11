@@ -1,0 +1,94 @@
+{
+  "version": 2,
+  "name": "Blank",
+  "assignments": [
+    "voice.morph",
+    "mix.delay"
+  ],
+  "performance": {
+    "seed": 3576,
+    "tempo": 124,
+    "lengths": [
+      16,
+      16,
+      16,
+      12
+    ],
+    "channels": [
+      {
+        "engine": 21,
+        "gain": 86,
+        "pan": 0,
+        "harmonics": 48,
+        "timbre": 40,
+        "morph": 46,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": true,
+        "freeze": false,
+        "mutations": 0
+      },
+      {
+        "engine": 23,
+        "gain": 54,
+        "pan": 32,
+        "harmonics": 48,
+        "timbre": 62,
+        "morph": 42,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": true,
+        "freeze": false,
+        "mutations": 0
+      },
+      {
+        "engine": 0,
+        "gain": 60,
+        "pan": -28,
+        "harmonics": 44,
+        "timbre": 56,
+        "morph": 44,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0
+      },
+      {
+        "engine": 6,
+        "gain": 44,
+        "pan": 35,
+        "harmonics": 52,
+        "timbre": 45,
+        "morph": 50,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": true,
+        "freeze": false,
+        "mutations": 0
+      }
+    ],
+    "bass": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "master": 76,
+    "delay": 20,
+    "reverb": 17,
+    "running": true
+  }
+}

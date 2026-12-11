@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+data="${PULSE_GARDEN_EMU_DATA:-$PWD/.local/emulator-data}"
+mkdir -p "$data/flipper-one-emu"
+data="$(cd "$data" && pwd -P)"
+if (( ${#data} > 55 )) && [[ -d "${XDG_RUNTIME_DIR:-}" ]]; then
+    # QEMU's control sockets have a 108-byte path limit on Linux.
+    key="$(printf '%s' "$data" | sha256sum | cut -c1-12)"
+    alias_dir="$XDG_RUNTIME_DIR/pg-$key"
+    mkdir -p -m 700 "$alias_dir"
+    alias_path="$alias_dir/flipper-one-emu"
+    if [[ ! -L "$alias_path" ]]; then
+        ln -s "$data/flipper-one-emu" "$alias_path"
+    fi
+    test "$(readlink "$alias_path")" = "$data/flipper-one-emu"
+    data="$alias_dir"
+fi
+export XDG_DATA_HOME="$data"
+emu="$PWD/.local/upstream/VSHT3/flipper-one-emu/f1emu"
+if [[ ! -x "$emu" ]]; then
+    echo 'Run scripts/upstreams to fetch f1emu.' >&2
+    exit 1
+fi
+tools="$PWD/.local/emulator-tools"
+root="$tools/root"
+firmware="$root/usr/share/qemu-efi-aarch64/QEMU_EFI.fd"
+if [[ -x "$root/usr/bin/qemu-system-aarch64" && -f "$firmware" ]]; then
+    mkdir -p "$tools/bin"
+    cat > "$tools/bin/qemu-system-aarch64" <<'QEMU'
+#!/usr/bin/env bash
+root="$(cd "$(dirname "$0")/../root" && pwd)"
+exec "$root/usr/bin/qemu-system-aarch64" -L "$root/usr/share/qemu" "$@"
+QEMU
+    chmod +x "$tools/bin/qemu-system-aarch64"
+    export PATH="$tools/bin:$root/usr/bin:$root/bin:$PATH"
+    export LD_LIBRARY_PATH="$root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export QEMU_MODULE_DIR="$root/usr/lib/x86_64-linux-gnu/qemu"
+    # The pinned f1emu expects system-installed UEFI. Point a local copy at the
+    # extracted firmware so we can keep its source checkout and /usr untouched.
+    python3 - "$emu" "$tools/f1emu" "$firmware" <<'PYTHON'
+import sys
+from pathlib import Path
+
+source, target, firmware = map(Path, sys.argv[1:])
+code = source.read_text().replace('FIRMWARE = (', 'FIRMWARE = (\n    (' + repr(str(firmware)) + ', "bios"),', 1)
+if not target.exists() or target.read_text() != code:
+    target.write_text(code)
+    target.chmod(0o755)
+sim = target.parent / "sim"
+if not sim.is_symlink():
+    sim.symlink_to(source.parent / "sim", target_is_directory=True)
+PYTHON
+    emu="$tools/f1emu"
+fi
+if [[ "${1:-}" == smoke || "${1:-}" == smoke-audio ]]; then
+    package="${2:-$PWD/out/holding-pattern-aarch64.fap.AppImage}"
+    "$emu" doctor
+    if [[ ! -f "$package" ]]; then
+        printf 'Missing package %s. Run scripts/package first.\n' "$package" >&2
+        exit 1
+    fi
+    name="holding-pattern-smoke-$$"
+    output="$PWD/out/flipper-emu"
+    sink_module=""
+    cleanup() {
+        "$emu" stop -n "$name" --force >/dev/null 2>&1 || true
+        if [[ -n "$sink_module" ]]; then
+            pactl unload-module "$sink_module"
+        fi
+    }
+    trap cleanup EXIT
+    if [[ "$1" == smoke-audio ]]; then
+        output="$PWD/out/guest-audio"
+        sink="pulse_garden_test_$$"
+        if ! command -v parec >/dev/null || ! command -v pactl >/dev/null; then
+            echo "Install pulseaudio-utils for the audio smoke test." >&2
+            exit 1
+        fi
+        sink_module="$(pactl load-module module-null-sink "sink_name=$sink" rate=48000 channels=2)"
+    fi
+    mkdir -p "$output"
+    start=(start -n "$name" --profile Minimal --ephemeral --open none --no-audio --no-sim)
+    if [[ -n "${3:-}" ]]; then
+        start+=(--build "$3")
+    fi
+    "$emu" "${start[@]}"
+    # Fresh Minimal images can omit the user application directory.
+    "$emu" ssh -n "$name" -- 'mkdir -p "$HOME/Apps"'
+    "$emu" apps -n "$name" add "$package"
+    # Restart the compositor inside the disposable guest so it watches the new directory.
+    # Queue the restart before FlipCTL tears down the session serving this command.
+    "$emu" ssh -n "$name" -- 'sudo systemctl --no-block restart flipctl.service'
+    for attempt in {1..15}; do
+        if "$emu" apps -n "$name" list 2>/dev/null | grep -F "installed  Holding Pattern" >/dev/null; then
+            break
+        fi
+        sleep 1
+    done
+    if [[ -n "$sink_module" ]]; then
+        # Connect after the guest session is up so CPAL sees the forwarded sink.
+        "$emu" ssh -n "$name" -- 'wpctl status >/dev/null'
+        "$emu" audio -n "$name" on --audio-sink "$sink"
+        "$emu" ssh -n "$name" -- 'for n in $(seq 30); do wpctl status 2>/dev/null | grep -Fq "Speaker and headphones (this PC)" && exit 0; sleep 1; done; exit 1'
+    fi
+    "$emu" apps -n "$name" run 'Holding Pattern'
+    "$emu" wait -n "$name" app 'Holding Pattern' --timeout 60
+    if [[ -n "$sink_module" ]]; then
+        "$emu" ssh -n "$name" -- 'wpctl status' > "$output/guest-routing.txt"
+        python3 scripts/check-guest-output.py "$emu" "$name" "$sink" "$output"
+        exit
+    fi
+    "$emu" screenshot -n "$name" --scale 1 --grey "$output/before.png"
+    "$emu" press -n "$name" --gap 0.4 right view power edit run down down down down down down right
+    "$emu" screenshot -n "$name" --scale 1 --grey "$output/screen.png"
+    "$emu" screen -n "$name" --json > "$output/screen.json"
+    "$emu" ssh -n "$name" -- 'sudo journalctl -u flipctl -n 160 --no-pager' > "$output/flipctl.log"
+    exit
+fi
+exec "$emu" "$@"

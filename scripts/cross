@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mode=${1:-flipper}
+case "$mode" in
+    flipper) features=(--features flipper) ;;
+    smoke) features=() ;;
+    *) printf 'Usage: %s [flipper|smoke]\n' "$0" >&2; exit 2 ;;
+esac
+root="$PWD/.local/sysroot"
+if [[ -x "$root/usr/bin/aarch64-linux-gnu-gcc-13" ]]; then
+    export PATH="$root/usr/bin:$PATH"
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$PWD/scripts/local-arm-linker"
+    export CC_aarch64_unknown_linux_gnu="$PWD/scripts/local-arm-linker"
+fi
+if [[ "$mode" == flipper ]]; then
+    local_alsa="$root/usr/lib/aarch64-linux-gnu/pkgconfig"
+    if [[ -z "${FLIPPER_PKG_CONFIG_LIBDIR:-}" && -f "$local_alsa/alsa.pc" ]]; then
+        FLIPPER_PKG_CONFIG_LIBDIR="$local_alsa"
+        FLIPPER_SYSROOT="${FLIPPER_SYSROOT:-$root}"
+    fi
+    export PKG_CONFIG_ALLOW_CROSS=1
+    export PKG_CONFIG_PATH_aarch64_unknown_linux_gnu=""
+    export PKG_CONFIG_LIBDIR_aarch64_unknown_linux_gnu="${FLIPPER_PKG_CONFIG_LIBDIR:-/usr/lib/aarch64-linux-gnu/pkgconfig}"
+    if [[ -n "${FLIPPER_SYSROOT:-}" ]]; then
+        export PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu="$FLIPPER_SYSROOT"
+        export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=--sysroot=$FLIPPER_SYSROOT"
+    fi
+fi
+exec scripts/cargo-local build --locked --release --target aarch64-unknown-linux-gnu \
+    --no-default-features "${features[@]}"

@@ -1,0 +1,1236 @@
+{
+  "name": "Detroit Techno",
+  "channel_names": [
+    "Kick",
+    "Hats",
+    "Bass",
+    "Stab root",
+    "Stab third",
+    "Stab fifth",
+    "Percussion",
+    "Keys"
+  ],
+  "mixer_scenes": [
+    {
+      "drive": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "filters": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          54,
+          0
+        ],
+        [
+          54,
+          0
+        ],
+        [
+          54,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "gains": [
+        78,
+        30,
+        52,
+        19,
+        16,
+        14,
+        40,
+        42
+      ],
+      "delay_sends": [
+        8,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "reverb_sends": [
+        8,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "pans": [
+        0,
+        32,
+        -12,
+        -18,
+        0,
+        22,
+        -32,
+        28
+      ],
+      "mutes": [
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "solos": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "chorus": 0,
+      "saturation": 0,
+      "master": 76,
+      "delay_loop": {
+        "time": "Classic",
+        "free_time": 50,
+        "feedback": 28,
+        "crossfeed": 100,
+        "low_pass": 0
+      },
+      "delay": 17,
+      "reverb": 12
+    },
+    {
+      "drive": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "filters": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          12,
+          0
+        ],
+        [
+          12,
+          0
+        ],
+        [
+          12,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "gains": [
+        86,
+        52,
+        65,
+        28,
+        23,
+        21,
+        40,
+        42
+      ],
+      "delay_sends": [
+        8,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "reverb_sends": [
+        8,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "pans": [
+        0,
+        32,
+        -12,
+        -18,
+        0,
+        22,
+        -32,
+        28
+      ],
+      "mutes": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "solos": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "chorus": 0,
+      "saturation": 0,
+      "master": 76,
+      "delay_loop": {
+        "time": "Classic",
+        "free_time": 50,
+        "feedback": 28,
+        "crossfeed": 100,
+        "low_pass": 0
+      },
+      "delay": 26,
+      "reverb": 18
+    },
+    {
+      "drive": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "filters": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          68,
+          0
+        ],
+        [
+          68,
+          0
+        ],
+        [
+          68,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "gains": [
+        86,
+        32,
+        49,
+        34,
+        28,
+        26,
+        40,
+        42
+      ],
+      "delay_sends": [
+        8,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "reverb_sends": [
+        8,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100,
+        100
+      ],
+      "pans": [
+        0,
+        32,
+        -12,
+        -18,
+        0,
+        22,
+        -32,
+        28
+      ],
+      "mutes": [
+        true,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "solos": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "chorus": 0,
+      "saturation": 0,
+      "master": 76,
+      "delay_loop": {
+        "time": "Classic",
+        "free_time": 50,
+        "feedback": 28,
+        "crossfeed": 100,
+        "low_pass": 0
+      },
+      "delay": 54,
+      "reverb": 46
+    },
+    null
+  ],
+  "scene_timing": "Bar",
+  "scene_bars": 2,
+  "scene_chain": [
+    { "slot": 1, "hold_bars": 2 },
+    { "slot": 2, "hold_bars": 2, "repeats": 2 },
+    { "slot": 3, "fade_bars": 2, "hold_bars": 2 },
+    { "slot": 2, "hold_bars": 2, "follow": "Stop" }
+  ],
+  "version": 7,
+  "performance": {
+    "channel_count": 6,
+    "routes": [
+      [
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        },
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        }
+      ],
+      [
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        },
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        }
+      ],
+      [
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        },
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        }
+      ],
+      [
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        },
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        }
+      ],
+      [
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        },
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        }
+      ],
+      [
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        },
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        }
+      ],
+      [
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        },
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        }
+      ],
+      [
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        },
+        {
+          "combine": "Add",
+          "enabled": true,
+          "unipolar": false,
+          "curve": "Linear",
+          "offset": 0,
+          "source": "Off",
+          "target": "voice.timbre",
+          "depth": 25,
+          "beats": 1
+        }
+      ]
+    ],
+    "control_rate": "Hz1000",
+    "seed": 313,
+    "key": {
+      "root": 0,
+      "scale": "Minor"
+    },
+    "key_boundary": "Step",
+    "patterns": [
+      [
+        36,
+        0,
+        0,
+        0,
+        36,
+        0,
+        0,
+        0,
+        36,
+        0,
+        0,
+        0,
+        36,
+        0,
+        0,
+        0
+      ],
+      [
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67,
+        67
+      ],
+      [
+        36,
+        0,
+        0,
+        43,
+        0,
+        36,
+        0,
+        0,
+        39,
+        0,
+        0,
+        46,
+        0,
+        0,
+        43,
+        0
+      ],
+      [
+        0,
+        0,
+        60,
+        0,
+        0,
+        0,
+        0,
+        60,
+        0,
+        0,
+        60,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        63,
+        0,
+        0,
+        0,
+        0,
+        63,
+        0,
+        0,
+        63,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        67,
+        0,
+        0,
+        0,
+        0,
+        67,
+        0,
+        0,
+        67,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      null,
+      null
+    ],
+    "generator_mask": 0,
+    "expression": [
+      {
+        "accents": [
+          100,
+          88,
+          88,
+          88,
+          100,
+          88,
+          88,
+          88,
+          100,
+          88,
+          88,
+          88,
+          100,
+          88,
+          88,
+          88
+        ]
+      },
+      {
+        "chance": [
+          100,
+          65,
+          95,
+          75,
+          100,
+          70,
+          90,
+          65,
+          100,
+          75,
+          95,
+          70,
+          100,
+          65,
+          90,
+          80
+        ]
+      },
+      {
+        "locks": {
+          "harmonics": [],
+          "timbre": [
+            0,
+            0,
+            0,
+            72,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            85
+          ],
+          "morph": []
+        }
+      },
+      {
+        "gates": [
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55
+        ]
+      },
+      {
+        "gates": [
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55
+        ]
+      },
+      {
+        "gates": [
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55,
+          55
+        ]
+      },
+      {},
+      {}
+    ],
+    "lengths": [
+      16,
+      16,
+      16,
+      16,
+      16,
+      16,
+      16,
+      16
+    ],
+    "offsets": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "channels": [
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 8,
+        "reverb_send": 8,
+        "shaping": {
+          "decay": 42,
+          "lpg": 50,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 21,
+        "gain": 86,
+        "pan": 0,
+        "harmonics": 48,
+        "timbre": 40,
+        "morph": 46,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false,
+        "pattern_source": "DrumFills"
+      },
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 42,
+          "lpg": 50,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 23,
+        "gain": 48,
+        "pan": 32,
+        "harmonics": 48,
+        "timbre": 62,
+        "morph": 42,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false,
+        "pattern_source": "GeneratedRhythm"
+      },
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 43,
+          "lpg": 48,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 0,
+        "gain": 65,
+        "pan": -12,
+        "harmonics": 34,
+        "timbre": 38,
+        "morph": 61,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false
+      },
+      {
+        "drive": 0,
+        "rate": "Sixteenth",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Global",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 28,
+          "lpg": 42,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 0,
+        "gain": 28,
+        "pan": -18,
+        "harmonics": 48,
+        "timbre": 63,
+        "morph": 57,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false,
+        "chord_voice": "Root"
+      },
+      {
+        "drive": 0,
+        "rate": "Sixteenth",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Global",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 28,
+          "lpg": 42,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 0,
+        "gain": 23,
+        "pan": 0,
+        "harmonics": 48,
+        "timbre": 63,
+        "morph": 57,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false,
+        "chord_voice": "Third"
+      },
+      {
+        "drive": 0,
+        "rate": "Sixteenth",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Global",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 28,
+          "lpg": 42,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 0,
+        "gain": 21,
+        "pan": 22,
+        "harmonics": 48,
+        "timbre": 63,
+        "morph": 57,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false,
+        "chord_voice": "Fifth"
+      },
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 42,
+          "lpg": 50,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 11,
+        "gain": 40,
+        "pan": -32,
+        "harmonics": 54,
+        "timbre": 52,
+        "morph": 42,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false
+      },
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 42,
+          "lpg": 50,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 1,
+        "gain": 42,
+        "pan": 28,
+        "harmonics": 48,
+        "timbre": 54,
+        "morph": 46,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false
+      }
+    ],
+    "tempo": 132,
+    "swing": 50,
+    "meter": {
+      "beats": 4,
+      "unit": "Quarter"
+    },
+    "chorus": 0,
+    "saturation": 0,
+    "master": 76,
+    "delay_loop": {
+      "time": "Classic",
+      "free_time": 50,
+      "feedback": 28,
+      "crossfeed": 100,
+      "low_pass": 0
+    },
+    "delay": 26,
+    "reverb": 18,
+    "running": true,
+    "progression": {
+      "length": 2,
+      "bars": 2,
+      "chords": [
+        {
+          "root": 0,
+          "quality": "Minor"
+        },
+        {
+          "root": 5,
+          "quality": "Minor"
+        },
+        {
+          "root": 0,
+          "quality": "Major"
+        },
+        {
+          "root": 0,
+          "quality": "Major"
+        }
+      ]
+    }
+  },
+  "macros": [
+    {
+      "name": "Intensity",
+      "enabled": true,
+      "value": 0,
+      "bindings": [
+        {
+          "enabled": true,
+          "voice": 2,
+          "target": "mix.drive",
+          "start": 0,
+          "end": 75,
+          "curve": "Square"
+        },
+        {
+          "enabled": true,
+          "voice": 1,
+          "target": "pattern.euclidean_hits",
+          "start": 20,
+          "end": 90,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 0,
+          "target": "voice.gain",
+          "start": 60,
+          "end": 95,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 0,
+          "target": "mix.reverb",
+          "start": 35,
+          "end": 8,
+          "curve": "Root"
+        },
+        {
+          "enabled": true,
+          "voice": 1,
+          "target": "mix.low_pass",
+          "start": 35,
+          "end": 0,
+          "curve": "Linear"
+        }
+      ]
+    },
+    {
+      "name": "Spatial depth",
+      "enabled": true,
+      "value": 0,
+      "bindings": [
+        {
+          "enabled": true,
+          "voice": 2,
+          "target": "voice.pan",
+          "start": 50,
+          "end": 18,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 3,
+          "target": "voice.pan",
+          "start": 50,
+          "end": 82,
+          "curve": "Linear"
+        },
+        {
+          "enabled": true,
+          "voice": 3,
+          "target": "voice.reverb_send",
+          "start": 15,
+          "end": 95,
+          "curve": "Root"
+        },
+        {
+          "enabled": true,
+          "voice": 0,
+          "target": "mix.delay_feedback",
+          "start": 15,
+          "end": 60,
+          "curve": "Square"
+        }
+      ]
+    }
+  ],
+  "assignments": [
+    "voice.timbre",
+    "voice.gain"
+  ]
+}

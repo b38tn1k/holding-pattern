@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+upstream="$root/.local/upstream/flipperdevices/flipctl-slint"
+expected="$(awk '$1 == "flipperdevices/flipctl-slint" {print $2}' upstream.lock)"
+if [[ -f "$root/packaging/flipctl/REVISION" ]]; then
+    upstream="$root/packaging/flipctl"
+    test "$(cat "$upstream/REVISION")" = "$expected"
+elif [[ "$(git -C "$upstream" rev-parse HEAD 2>/dev/null || true)" != "$expected" ]]; then
+    echo 'Run scripts/upstreams to fetch the pinned FlipCTL bundler.' >&2
+    exit 1
+fi
+scripts/cross flipper
+binary="$root/target/aarch64-unknown-linux-gnu/release/holding-pattern"
+work="$root/out/bundle"
+app="$work/holding-pattern"
+appdir="$work/HoldingPattern.AppDir"
+tools="$root/.local/appimage-tools"
+mkdir -p "$app" "$tools"
+case "$(uname -m)" in
+    x86_64) tool=appimagetool-x86_64 ;;
+    aarch64) tool=appimagetool-aarch64 ;;
+    *) echo 'Unsupported AppImage builder architecture.' >&2; exit 1 ;;
+esac
+for part in "$tool" runtime-aarch64; do
+    read -r name url checksum < <(awk -v id="$part" '$1 == id' "$upstream/tools/appimage/tools.lock")
+    if ! printf '%s  %s\n' "$checksum" "$tools/$name" | sha256sum --check --status; then
+        curl -fL --retry 2 "$url" -o "$tools/$name.download"
+        printf '%s  %s\n' "$checksum" "$tools/$name.download" | sha256sum --check
+        mv "$tools/$name.download" "$tools/$name"
+    fi
+done
+chmod +x "$tools/$tool"
+
+cp packaging/{app.toml,icon.png} "$app/"
+cp docs/Attribution.md "$app/NOTICE.md"
+printf '[package]\nname = "holding-pattern"\n' > "$app/Cargo.toml"
+scripts/license-audit aarch64-unknown-linux-gnu > "$app/THIRD-PARTY-LICENSES.md"
+python3 "$upstream/tools/appimage/bundle.py" stage "$app" "$appdir" \
+    --binary "$binary" --repo "$upstream" --version 0.1.0
+docdir="$appdir/usr/share/doc/holding-pattern"
+cp LICENSE "$docdir/HOLDING-PATTERN-COPYING"
+cp docs/*-LICENSE.txt "$docdir/"
+scripts/cargo-local metadata --locked --format-version 1 --filter-platform aarch64-unknown-linux-gnu \
+    --no-default-features --features flipper > "$work/metadata.json"
+scripts/cargo-local tree --locked --target aarch64-unknown-linux-gnu --edges normal --prefix none \
+    --no-default-features --features flipper > "$work/runtime-tree"
+python3 scripts/bundle-notices.py "$work/metadata.json" "$work/runtime-tree" "$docdir/crates"
+output="$root/out/holding-pattern-aarch64.fap.AppImage"
+ARCH=aarch64 APPIMAGE_EXTRACT_AND_RUN=1 "$tools/$tool" --no-appstream --runtime-file "$tools/runtime-aarch64" \
+    "$appdir" "$output"
+(cd out && sha256sum "$(basename "$output")" > "$(basename "$output").sha256")

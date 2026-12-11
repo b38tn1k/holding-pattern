@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/cargo-local fmt --all --check
+scripts/cargo-local test --workspace --locked
+scripts/cargo-local clippy --workspace --all-targets --locked -- -D warnings
+scripts/license-audit > /dev/null
+scripts/license-audit aarch64-unknown-linux-gnu > /dev/null

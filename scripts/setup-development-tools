@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Install the pinned host-side verification tools in the workspace.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ "$(uname -sm)" == 'Linux x86_64' ]] || { echo 'Prebuilt tools require x86-64 Linux' >&2; exit 1; }
+mkdir -p .local/dev-tools/bin
+stage=$(mktemp -d .local/dev-tools/install-XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+while read -r tool digest url; do
+    curl --fail --location --silent --show-error --retry 2 "$url" -o "$stage/archive"
+    printf '%s  %s\n' "$digest" "$stage/archive" | sha256sum --check --status
+    member=$(tar -tzf "$stage/archive" | awk -F/ -v tool="$tool" '$NF == tool { print }')
+    tar -xOzf "$stage/archive" "$member" > "$stage/$tool"
+    install -m 755 "$stage/$tool" ".local/dev-tools/bin/$tool"
+done < scripts/development-tools.lock
+scripts/cargo-local install --locked flamegraph --version 0.6.11 --root "$PWD/.local/dev-tools"

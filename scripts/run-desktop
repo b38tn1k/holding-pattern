@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export SLINT_SCALE_FACTOR="${1:-3}"
+exec scripts/cargo-local run --locked --release -p panel

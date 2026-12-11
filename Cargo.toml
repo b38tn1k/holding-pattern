@@ -1,0 +1,20 @@
+[workspace]
+members = ["crates/music", "crates/engine", "crates/panel"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+music = { path = "crates/music" }
+engine = { path = "crates/engine" }
+mi-plaits-dsp = { git = "https://github.com/sourcebox/mi-plaits-dsp-rs", rev = "d615458aab7239eee544811de8d76ae7ac6b07db" }
+fundsp = { version = "=0.23.0", default-features = false, features = ["std"] }
+cpal = "=0.17.3"
+hound = "=3.5.1"
+slint = { version = "=1.17.0", default-features = false, features = ["std", "compat-1-2", "renderer-software", "backend-winit-wayland"] }
+slint-build = "=1.17.0"
+fontique = { version = "=0.10.0", default-features = false, features = ["fontconfig-dlopen"] }

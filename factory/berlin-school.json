@@ -1,0 +1,339 @@
+{
+  "version": 7,
+  "name": "Berlin School",
+  "assignments": [
+    "voice.timbre",
+    "mix.delay"
+  ],
+  "performance": {
+    "seed": 1977,
+    "tempo": 94,
+    "progression": {
+      "length": 4,
+      "bars": 4,
+      "chords": [
+        {
+          "root": 0,
+          "quality": "Minor7"
+        },
+        {
+          "root": 8,
+          "quality": "Major7"
+        },
+        {
+          "root": 5,
+          "quality": "Minor7"
+        },
+        {
+          "root": 10,
+          "quality": "Sus2"
+        }
+      ]
+    },
+    "delay_loop": {
+      "time": "Half",
+      "feedback": 43,
+      "crossfeed": 100,
+      "low_pass": 24
+    },
+    "lengths": [
+      16,
+      13,
+      7,
+      11,
+      16,
+      16,
+      16,
+      16
+    ],
+    "channels": [
+      {
+        "engine": 12,
+        "gain": 45,
+        "pan": -12,
+        "harmonics": 48,
+        "timbre": 59,
+        "morph": 36,
+        "transpose": -12,
+        "rotation": 0,
+        "mute": false,
+        "freeze": true,
+        "mutations": 0,
+        "shaping": {
+          "decay": 99,
+          "lpg": 72,
+          "aux": 0,
+          "fm": 0
+        }
+      },
+      {
+        "engine": 13,
+        "gain": 42,
+        "pan": 47,
+        "harmonics": 54,
+        "timbre": 38,
+        "morph": 62,
+        "transpose": -12,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "shaping": {
+          "decay": 67,
+          "lpg": 38,
+          "aux": 0,
+          "fm": 0
+        }
+      },
+      {
+        "engine": 8,
+        "pattern_source": "ArpPendulum",
+        "pitch_mode": "Global",
+        "gain": 61,
+        "pan": -31,
+        "harmonics": 60,
+        "timbre": 56,
+        "morph": 48,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "shaping": {
+          "decay": 54,
+          "lpg": 58,
+          "aux": 0,
+          "fm": 0
+        }
+      },
+      {
+        "engine": 19,
+        "pattern_source": "ArpDown",
+        "pitch_mode": "Global",
+        "euclidean_hits": 5,
+        "gain": 54,
+        "pan": 30,
+        "harmonics": 45,
+        "timbre": 65,
+        "morph": 47,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": true,
+        "shaping": {
+          "decay": 76,
+          "lpg": 64,
+          "aux": 0,
+          "fm": 0
+        }
+      },
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 42,
+          "lpg": 50,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 8,
+        "gain": 48,
+        "pan": -16,
+        "harmonics": 55,
+        "timbre": 46,
+        "morph": 60,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false
+      },
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 42,
+          "lpg": 50,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 2,
+        "gain": 44,
+        "pan": 16,
+        "harmonics": 48,
+        "timbre": 50,
+        "morph": 50,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false
+      },
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 42,
+          "lpg": 50,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 11,
+        "gain": 40,
+        "pan": -32,
+        "harmonics": 54,
+        "timbre": 52,
+        "morph": 42,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false
+      },
+      {
+        "drive": 0,
+        "rate": "Auto",
+        "key": {
+          "root": 0,
+          "scale": "Minor"
+        },
+        "pitch_mode": "Auto",
+        "delay_send": 100,
+        "reverb_send": 100,
+        "shaping": {
+          "decay": 42,
+          "lpg": 50,
+          "fm": 0,
+          "aux": 0
+        },
+        "engine": 1,
+        "gain": 42,
+        "pan": 28,
+        "harmonics": 48,
+        "timbre": 54,
+        "morph": 46,
+        "transpose": 0,
+        "rotation": 0,
+        "mute": false,
+        "solo": false,
+        "freeze": false,
+        "mutations": 0,
+        "dual_voice": false,
+        "voice_steal": "Oldest",
+        "retrigger_pitch": false
+      }
+    ],
+    "master": 76,
+    "delay": 68,
+    "reverb": 39,
+    "running": true,
+    "key": {
+      "root": 9,
+      "scale": "Minor"
+    },
+    "channel_count": 4,
+    "patterns": [
+      [
+        45,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      null,
+      [
+        45,
+        52,
+        57,
+        60,
+        64,
+        60,
+        52,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "expression": [
+      {
+        "duration": [
+          16
+        ]
+      },
+      {},
+      {},
+      {},
+      {},
+      {},
+      {},
+      {}
+    ]
+  },
+  "channel_names": [
+    "Drone",
+    "Pulse",
+    "Bass",
+    "Upper arp",
+    "Lead",
+    "Pad",
+    "Percussion",
+    "Keys"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "Berlin answer",
+  "phrase": {
+    "source": "ArpDown",
+    "length": 13,
+    "rate": "Sixteenth",
+    "phase_offset": 0,
+    "rotation": 0,
+    "euclidean_hits": null,
+    "notes": [41, 48, 52, 55, 57, 0, 60, 57, 55, 52, 48, 0, 45, 0, 0, 0],
+    "accents": [94, 65, 81, 74, 85, 88, 96, 78, 85, 71, 80, 88, 72],
+    "chance": [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 75],
+    "ratchets": [],
+    "locks": {}
+  }
+}
