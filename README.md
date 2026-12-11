@@ -4,6 +4,14 @@ Holding Pattern is a standalone generative music prototype for the Flipper One. 
 
 Existing installations continue to use the `pulse-garden` data directory, `PULSE_GARDEN_*` settings and `/pulse-garden/` OSC addresses so saved ensembles and controller mappings carry forward. Design PDFs and generated verification captures referenced in the contributor notes live in the development workspace.
 
+## UI navigation map
+
+[Open the full SVG map](docs/ui-navigation/Pulse-Garden-UI.svg) · [Browse all 326 screenshots](docs/ui-navigation/screenshots) · [Download the screenshots as a ZIP](docs/ui-navigation/Screenshots.zip)
+
+The captures show the panel and browser editor immediately before the rename to Holding Pattern. Open the SVG in a browser to follow the links between views.
+
+[![Panel navigation overview](docs/ui-navigation/Overview.png)](docs/ui-navigation/Pulse-Garden-UI.svg)
+
 ## Run on Ubuntu 24.04
 
 Install host prerequisites once using the Ubuntu package manager. With [rustup](https://rustup.rs/) available, the repository selects Rust 1.92.0 and installs its declared target and components when Cargo first runs. The workspace-local setup from this development session is detected automatically.
