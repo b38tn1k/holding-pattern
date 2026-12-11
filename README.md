@@ -19,40 +19,36 @@ It is free software
 It is built on top of really fucking great free software. [Licenses and attribution](docs/Attribution.md)
 
 ```rust
-|                                        |                                  ||                                          
-||||                                     |                                  ||                                          
-/*##*/                                   |                                  ||                                          
-/*####*/                                 |                                  ||                                          
-//######################################################################################################################
-/*#########*/                            |                                  ||                                          
-/*###########*/                          |                                  ||                                          
-/*#############*/                        |                                  ||                 8                        
-/*###############*/                      |                                  ||                 8                        
-/*#################*/                    |                                  ||                 8                        
-/*####################*/                 |                                  ||                 88                       
-/*######################*/               |                                  ||                 88                       
-/*########################*/             |                                  ||                888                       
-/*##########################*/           |                                  ||                888              //#######
-/*##################*/MMMM /*#*/         |                                  ||            888888888888  /*##*/ //#######
-/*################*/MMMMM|MMM|||||       |                                  ||  888    88888888888888888 /*#*/ //#######
-/*################*/MMM||MMM /*###*/     |   8                              ||        888       8    8 88 |||| //#######
-/*###############*/MMMMMMMM /*#######*/  |   8888888888888888888            ||       888888888888888888888 ||| //#######
-/*#############*/MMMMMMM /*#############*/               88     888888888888||88888888888888888888888888888 || //#######
-/*###########*/MMMMMMMMMMM /*###########*/                          888   88||   88888888888888888888888888888          
-/*###########*/MMMMMMMMMMMM /*###########*/                        88       ||    88  8 8888888888888888 8  88          
-/*############*/MMMMMMMMMMMMM /*#*/MMMM||||                        88       ||    888       88888888       888          
-/*############*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMM|                      88   88||  888888         88         88888         
-/*#############*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMM|                            ||  888888       888888       88888         
-/*##############*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM /*########################################*/8||88 //##################
-/*###############*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM|                         ||                                          
-/*#####################################*/MMMMMMMMMMM                        ||                                          
-/*#############################*/MMMM||||MMMMMMMMMMMM //################################################################
-/*###########################*/MMMMMMMM|||MMMMM|||MMMMMMM //############################################################
-/*##########################*/MMMMMMMMMM||MMMMM||||MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
-/*#########################*/MMMMMMMMMMM||MMMMM /*#####*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
-/*#########################*/MMMMMMMMMMM||MMMMMMMMMM||MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
-MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+/*##*/                            |                                  ||                                       
+/*####*/                          |                                  ||                                       
+/*######*/                        |                                  ||                 8                     
+/*########*/                      |                                  ||                 8                     
+/*##########*/                    |                                  ||                 8                     
+/*#############*/                 |                                  ||                 88                    
+/*###############*/               |                                  ||                 88                    
+/*#################*/             |                                  ||                888                    
+/*###################*/           |                                  ||                888              //####
+/*###########*/MMMM /*#*/         |                                  ||            888888888888  /*##*/ //####
+/*#########*/MMMMM|MMM|||||       |                                  ||  888    88888888888888888 /*#*/ //####
+/*#########*/MMM||MMM /*###*/     |   8                              ||        888       8    8 88 |||| //####
+/*########*/MMMMMMMM /*#######*/  |   8888888888888888888            ||       888888888888888888888 ||| //####
+/*######*/MMMMMMM /*#############*/               88     888888888888||88888888888888888888888888888 || //####
+/*####*/MMMMMMMMMMM /*###########*/                          888   88||   88888888888888888888888888888       
+/*####*/MMMMMMMMMMMM /*###########*/                        88       ||    88  8 8888888888888888 8  88       
+/*#####*/MMMMMMMMMMMMM /*#*/MMMM||||                        88       ||    888       88888888       888       
+/*#####*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMM|                      88   88||  888888         88         88888      
+/*######*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMM|                            ||  888888       888888       88888      
+/*#######*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM /*########################################*/8||88 //###############
+/*########*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM|                         ||                                       
+/*##############################*/MMMMMMMMMMM                        ||                                       
+/*######################*/MMMM||||MMMMMMMMMMMM //#############################################################
+/*####################*/MMMMMMMM|||MMMMM|||MMMMMMM //#########################################################
+/*###################*/MMMMMMMMMM||MMMMM||||MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+/*##################*/MMMMMMMMMMM||MMMMM /*#####*/MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+/*##################*/MMMMMMMMMMM||MMMMMMMMMM||MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
+MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
 ```
+
 
 ![Holding Pattern panel navigation overview](docs/ui-navigation/Overview.png)
 
