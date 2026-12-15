@@ -30,6 +30,8 @@ scripts/run-desktop
 
 `scripts/run-desktop 1` uses the 1× panel scale. The default 3× scale enlarges the same 256 × 144 UI for a desktop. Use the system's default 48 kHz stereo output. The panel reports when opening audio fails. Once the dependencies are fetched, the build, WAV renderer, and desktop app can run offline.
 
+In the simulator, use the D-pad on the device frame. On the desktop, use the arrow keys.
+
 | Panel control | Desktop key | Action |
 | --- | --- | --- |
 | D-pad up or down | ↑ / ↓ | Choose a parameter |

@@ -1431,10 +1431,10 @@ mod tests {
         });
         assert_eq!((panel.get_pad_x(), panel.get_pad_y()), (0, 0));
         panel.window().dispatch_event(WindowEvent::PointerMoved {
-            position: slint::LogicalPosition::new(200., 47.),
+            position: slint::LogicalPosition::new(247., 47.),
         });
         panel.window().dispatch_event(WindowEvent::PointerReleased {
-            position: slint::LogicalPosition::new(200., 47.),
+            position: slint::LogicalPosition::new(247., 47.),
             button: left,
         });
         assert_eq!((panel.get_pad_x(), panel.get_pad_y()), (100, 100));
@@ -1456,7 +1456,7 @@ mod tests {
         display(&panel, &c);
         drop(c);
         assert_eq!(panel.get_sequence_count(), "1/16 hits");
-        let pos = slint::LogicalPosition::new(196., 85.);
+        let pos = slint::LogicalPosition::new(242., 85.);
         panel.window().dispatch_event(WindowEvent::PointerPressed {
             position: pos,
             button: left,

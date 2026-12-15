@@ -1,8 +1,8 @@
 # Holding Pattern backlog status
 
-Updated December 15, 2026 at 07:08 AM EST. **Paused at the requested cutoff of 40% weekly usage remaining.** 16 of 26 milestones complete. [Full backlog](BACKLOG.MD)
+Updated December 15, 2026 at 02:14 PM EST. **Paused at the requested cutoff of 40% weekly usage remaining.** 16 of 26 milestones complete. [Full backlog](BACKLOG.MD)
 
-**Panel navigation guide verified (§16).** The guide names the view and row for common tasks. A regression checked 61 distinct routes. The ARM64 AppImage navigated all seven named views and reopened Views from All controls during playback. The guest reported 210 underruns and zero stream errors. All 286 workspace tests and the release audit passed. The emulator was verified stopped. [Guide and panel captures](docs/Verification.md#following-the-panel-guide)
+**App-screen D-pad removed (§16).** The panel uses the simulator frame for directional input. In the running ARM64 playtest, frame Down selected Macro A and Up returned to Live. The saved session reopened paused at 124 BPM. The backlog is paused. [Panel captures](docs/Verification.md#simulator-frame-navigation)
 
 | Area | Complete |
 | --- | ---: |
