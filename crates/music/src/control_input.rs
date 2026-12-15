@@ -66,6 +66,28 @@ impl InputMapping {
     }
 }
 
+/// Two parameter values selected by a digital level on a logical GPIO line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpioMapping {
+    pub input: u8,
+    pub channel: u8,
+    pub parameter: Parameter,
+    pub output: [i16; 2],
+}
+
+impl GpioMapping {
+    pub fn valid(&self) -> bool {
+        InputMapping {
+            input: self.input,
+            channel: self.channel,
+            parameter: self.parameter,
+            output: self.output,
+            range: InputRange::Gate,
+        }
+        .valid()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

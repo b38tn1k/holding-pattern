@@ -14,6 +14,12 @@ if [[ -x "$root/usr/bin/aarch64-linux-gnu-gcc-13" ]]; then
     export CC_aarch64_unknown_linux_gnu="$PWD/scripts/local-arm-linker"
 fi
 if [[ "$mode" == flipper ]]; then
+    if [[ -x "$root/usr/bin/aarch64-linux-gnu-g++-13" ]]; then
+        export CXX_aarch64_unknown_linux_gnu="$root/usr/bin/aarch64-linux-gnu-g++-13"
+        export CXXFLAGS_aarch64_unknown_linux_gnu="--sysroot=$root ${CXXFLAGS_aarch64_unknown_linux_gnu:-}"
+        export LD_LIBRARY_PATH="$root/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export AR_aarch64_unknown_linux_gnu="$root/usr/bin/aarch64-linux-gnu-ar"
+    fi
     local_alsa="$root/usr/lib/aarch64-linux-gnu/pkgconfig"
     if [[ -z "${FLIPPER_PKG_CONFIG_LIBDIR:-}" && -f "$local_alsa/alsa.pc" ]]; then
         FLIPPER_PKG_CONFIG_LIBDIR="$local_alsa"

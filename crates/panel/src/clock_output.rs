@@ -74,9 +74,13 @@ impl Config {
 pub(super) struct Sender {
     queue: Arc<ConcurrentQueue<[u8; 18]>>,
     counters: Counters,
+    final_gates: Arc<std::sync::OnceLock<(u64, u8)>>,
 }
 impl Sender {
-    pub(super) fn connect(address: SocketAddr, counters: Counters) -> io::Result<Self> {
+    pub(super) fn connect(
+        address: SocketAddr,
+        counters: Counters,
+    ) -> io::Result<(Self, std::thread::JoinHandle<()>)> {
         let socket = UdpSocket::bind(if address.is_ipv4() {
             "0.0.0.0:0"
         } else {
@@ -85,30 +89,44 @@ impl Sender {
         socket.connect(address)?;
         socket.set_nonblocking(true)?;
         let queue = Arc::new(ConcurrentQueue::<[u8; 18]>::bounded(512));
+        let final_gates = Arc::new(std::sync::OnceLock::new());
         let sender = Self {
+            final_gates: final_gates.clone(),
             queue: queue.clone(),
             counters: counters.clone(),
         };
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("cv-output".into())
             .spawn(move || {
+                let transmit = |packet: &[u8; 18]| {
+                    if socket.send(packet).is_ok() {
+                        counters.0.sent.fetch_add(1, Relaxed);
+                    } else {
+                        counters.0.errors.fetch_add(1, Relaxed);
+                    }
+                };
                 loop {
                     match queue.pop() {
-                        Ok(packet) => {
-                            if socket.send(&packet).is_ok() {
-                                counters.0.sent.fetch_add(1, Relaxed);
-                            } else {
-                                counters.0.errors.fetch_add(1, Relaxed);
-                            }
-                        }
+                        Ok(packet) => transmit(&packet),
                         Err(concurrent_queue::PopError::Closed) => break,
                         Err(concurrent_queue::PopError::Empty) => {
                             std::thread::sleep(Duration::from_millis(1))
                         }
                     }
                 }
+                if let Some(&(frame, mask)) = final_gates.get() {
+                    for bit in 0..8 {
+                        if mask & (1 << bit) != 0 {
+                            transmit(&gate_packet(bit + 1, frame, false));
+                        }
+                    }
+                }
             })?;
-        Ok(sender)
+        Ok((sender, worker))
+    }
+    /// The worker sends these releases after all queued edges, even when the queue is full.
+    pub(super) fn finish_gates(&self, frame: u64, mask: u8) {
+        let _ = self.final_gates.set((frame, mask));
     }
     pub(super) fn send(&self, packet: [u8; 18]) -> bool {
         if self.queue.push(packet).is_err() {
@@ -138,23 +156,49 @@ pub(super) fn setting(variable: &str, file: &str) -> crate::Result<Option<String
         Err(e) => Err(e.into()),
     }
 }
+pub(super) fn gate_packet(port: u8, frame: u64, high: bool) -> [u8; 18] {
+    let mut packet = [0; 18];
+    packet[0] = b'G';
+    packet[1] = port;
+    packet[2..10].copy_from_slice(&frame.to_be_bytes());
+    packet[10] = u8::from(high);
+    packet
+}
+
+pub const PROVIDER: crate::output::OutputProvider = crate::output::OutputProvider {
+    id: "cv_clock",
+    label: "CV clock",
+    open: |d| Output::configured(d.clock.clone()),
+};
+
+impl crate::output::FrameOutput for Output {
+    fn emit_frame(&mut self, frame: &crate::output::OutputFrame<'_>) {
+        if let Some(pulse) = frame.engine.frame_pulse() {
+            self.emit(frame.number, pulse, frame.state.clock_route);
+        }
+    }
+}
+
 pub struct Output {
     sender: Sender,
     config: Config,
 }
 impl Output {
-    pub fn configured(counters: Counters) -> crate::Result<Option<Self>> {
+    pub fn configured(counters: Counters) -> crate::Result<Option<crate::output::Connection>> {
         let Some(setting) = setting("PULSE_GARDEN_CV_CLOCK_OUT", "cv-clock-out.txt")? else {
             return Ok(None);
         };
         let config = Config::parse(&setting)?;
-        let sender = Sender::connect(config.address, counters.clone())?;
+        let (sender, worker) = Sender::connect(config.address, counters.clone())?;
         let _ = counters.0.route.set((
             config.address,
             config.port,
             4 * music::sequencing::PULSES_PER_STEP / config.stride,
         ));
-        Ok(Some(Self { sender, config }))
+        Ok(Some(crate::output::Connection {
+            sender: Box::new(Self { sender, config }),
+            worker: Some(worker),
+        }))
     }
     pub fn emit(&self, frame: u64, pulse: u64, route: ClockRoute) {
         let (port, stride) = match route {
@@ -190,6 +234,7 @@ mod tests {
             config: cfg,
             sender: Sender {
                 queue: Arc::new(ConcurrentQueue::bounded(1)),
+                final_gates: Default::default(),
                 counters: Default::default(),
             },
         };

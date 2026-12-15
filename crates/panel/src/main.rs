@@ -19,16 +19,25 @@ mod cv;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod cv_output;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
+mod cv_playback;
+#[cfg(any(feature = "desktop", feature = "flipper"))]
+mod gpio;
+#[cfg(any(feature = "desktop", feature = "flipper"))]
+mod gpio_output;
+#[cfg(any(feature = "desktop", feature = "flipper"))]
 mod input;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod midi_input;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod midi_notes;
+#[cfg(any(feature = "desktop", feature = "flipper"))]
 mod midi_output;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod note_output;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod osc;
+#[cfg(any(feature = "desktop", feature = "flipper"))]
+mod output;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod platform;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
@@ -36,9 +45,14 @@ mod recording;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod take_capture;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
+mod touchpad;
+#[cfg(any(feature = "desktop", feature = "flipper"))]
 mod ui;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod web;
+
+#[cfg(all(feature = "link", any(feature = "desktop", feature = "flipper")))]
+mod link;
 
 mod performance_take;
 mod project_bundle;
@@ -52,6 +66,7 @@ type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 struct RenderPlayback<'a> {
     clock: Option<&'a music::playback::PlaybackCheckpoint>,
     scenes: Option<&'a music::scene_patterns::PatternSlots>,
+    routed_phrases: Option<&'a music::scene_patterns::RoutedPhrases>,
     sweep: Option<music::morph::Sweep>,
 }
 
@@ -68,6 +83,7 @@ impl<'a> RenderPlayback<'a> {
         Self {
             clock: project.playback.as_ref().filter(|_| resume),
             scenes: Some(&project.scene_patterns),
+            routed_phrases: project.routed_phrases.as_ref(),
             sweep,
         }
     }
@@ -84,6 +100,9 @@ fn render(
 ) -> Result {
     let bank = std::sync::Arc::new(engine::SampleBank::default());
     sample_import::prepare_from(&bank, &state, bundle)?;
+    if let Some(player) = &chain {
+        sample_import::prepare_slots(&bank, player.sample_slots(), bundle)?;
+    }
     let mut engine = Engine::with_samples(seed, bank);
     if let Some(saved) = playback.clock {
         engine.resume_playback(saved, state.restart)?;
@@ -99,12 +118,35 @@ fn render(
         },
     )?;
     let mut state = Performance { seed, ..state };
+    let mut blend = music::scene_patterns::PhraseBlend::resume(
+        playback.routed_phrases.map_or(0, |p| p.target_mask),
+    );
     if chain.is_some() {
         state.running = true;
     }
     for _ in 0..u64::from(seconds) * u64::from(SAMPLE_RATE) {
+        if let Some(phrases) = playback.routed_phrases
+            && engine.at_block_start()
+            && let Some(target) = engine.routed_phrase_target(&state)
+            && let Some(pulse) = if state.running {
+                engine.scene_pulse(&state)
+            } else {
+                Some(0)
+            }
+        {
+            blend.advance(
+                target,
+                if target {
+                    &phrases.target
+                } else {
+                    &phrases.start
+                },
+                pulse,
+                &mut state,
+            );
+        }
         if let Some(player) = &mut chain
-            && let Some(pulse) = engine.upcoming_pulse(&state)
+            && let Some(pulse) = engine.scene_pulse(&state)
         {
             if let Some(slots) = playback.scenes {
                 player.advance_with_patterns(pulse, &mut state, slots);
@@ -180,12 +222,17 @@ fn run() -> Result {
     match args.as_slice() {
         [] => audio_mode(None, DEFAULT_SEED, usize::from(music::DEFAULT_CHANNELS)),
         #[cfg(any(feature = "desktop", feature = "flipper"))]
-        [flag, address, input, value] if flag == "--simulate-cv" || flag == "--simulate-gate" => {
+        [flag, address, input, value]
+            if matches!(
+                flag.as_str(),
+                "--simulate-cv" | "--simulate-gate" | "--simulate-gpio"
+            ) =>
+        {
             cv::send(
                 address.parse()?,
                 input.parse()?,
                 value,
-                flag == "--simulate-gate",
+                flag != "--simulate-cv",
             )
         }
         [flag, format] if flag == "--list-parameters" && format == "--json" => {
@@ -221,7 +268,7 @@ fn run() -> Result {
         }
         [flag] if flag == "--help" || flag == "-h" => {
             println!(
-                "holding-pattern [--simulate-cv ADDRESS INPUT VOLTS | --simulate-gate ADDRESS INPUT high|low | --list-midi | --list-parameters [--json] | --render FILE SECONDS [SEED] | --render-take TAKE NEW_WAV | --render-project PROJECT NEW_WAV SECONDS [SEED] | --render-chain PROJECT NEW_WAV SECONDS [SEED] | --bench SECONDS [SEED] | --bench-voices SECONDS [SEED] | --record NEW_WAV SECONDS [SEED] | --play SECONDS [SEED] | --play-voices COUNT SECONDS [SEED] | --import-pattern SLOT FILE | --export-pattern SLOT FILE | --import-sound SLOT FILE | --export-sound SLOT FILE | --import-instrument SLOT FILE | --export-instrument SLOT FILE | --render-sample PROJECT CHANNEL SLOT note|phrase|loop dry|wet [MIDI_NOTE] | --import-sample SLOT WAV [--normalize] | --import-project FILE | --export-project FILE]"
+                "holding-pattern [--simulate-cv ADDRESS INPUT VOLTS | --simulate-gate ADDRESS INPUT high|low | --simulate-gpio ADDRESS LINE high|low | --list-midi | --list-parameters [--json] | --render FILE SECONDS [SEED] | --render-take TAKE NEW_WAV | --render-project PROJECT NEW_WAV SECONDS [SEED] | --render-chain PROJECT NEW_WAV SECONDS [SEED] | --bench SECONDS [SEED] | --bench-voices SECONDS [SEED] | --record NEW_WAV SECONDS [SEED] | --play SECONDS [SEED] | --play-voices COUNT SECONDS [SEED] | --import-pattern SLOT FILE | --export-pattern SLOT FILE | --import-sound SLOT FILE | --export-sound SLOT FILE | --import-instrument SLOT FILE | --export-instrument SLOT FILE | --render-sample PROJECT CHANNEL SLOT note|phrase|loop dry|wet [MIDI_NOTE] | --import-sample SLOT WAV [--normalize] | --import-project FILE | --export-project FILE]"
             );
             Ok(())
         }
@@ -382,7 +429,7 @@ fn run() -> Result {
                 && rest.len() <= 1 =>
         {
             let source = std::path::Path::new(project);
-            let project = project_bundle::read(source)?;
+            let mut project = project_bundle::read(source)?;
             let state =
                 project
                     .performance
@@ -400,9 +447,10 @@ fn run() -> Result {
                 source.is_dir().then_some(source),
                 if flag == "--render-chain" {
                     Some(music::scene_chain::ChainPlayer::new(
-                        music::scene_chain::ChainPlan::prepare(
+                        music::scene_chain::ChainPlan::prepare_with_patterns(
                             &project.scene_chain,
                             project.mixer_scenes,
+                            &mut project.scene_patterns,
                         )?,
                         seed,
                     ))

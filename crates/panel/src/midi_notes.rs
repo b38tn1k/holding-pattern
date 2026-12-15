@@ -19,7 +19,7 @@ pub struct Voices([Option<Key>; VOICES]);
 impl Voices {
     pub fn update(
         &mut self,
-        channels: &[music::modulation::Channel; VOICES],
+        channels: &[u8; VOICES],
         gates: u8,
         strikes: &[Option<engine::Strike>; VOICES],
         reset: bool,
@@ -28,7 +28,7 @@ impl Voices {
         let mut result = Notes::default();
         let mut attacked = false;
         for (i, slot) in self.0.iter_mut().enumerate() {
-            let channel = channels[i].midi_channel;
+            let channel = channels[i];
             if reset || gates & (1 << i) == 0 || slot.is_some_and(|k| k.channel != channel) {
                 *slot = None;
             }
@@ -80,9 +80,9 @@ mod tests {
     use super::*;
     #[test]
     fn shared_pitch_retriggers_once_and_releases_after_the_last_owner() {
-        let mut channels = music::Performance::default().channels;
-        channels[0].midi_channel = 6;
-        channels[1].midi_channel = 6;
+        let mut channels = [0; VOICES];
+        channels[0] = 6;
+        channels[1] = 6;
         let hit = Some(engine::Strike {
             note: 62,
             velocity: 81,
@@ -98,10 +98,15 @@ mod tests {
         let repeat = state.update(&channels, 2, &strikes, false).unwrap();
         assert_eq!(repeat.off.iter().flatten().count(), 1);
         assert_eq!(repeat.on.iter().flatten().count(), 1);
-        channels[1].midi_channel = 3;
+        channels[1] = 3;
+        strikes[1] = None;
         let moved = state.update(&channels, 2, &strikes, false).unwrap();
         assert_eq!(moved.off.iter().flatten().next().unwrap().channel, 6);
-        assert_eq!(moved.on[1].unwrap().0.channel, 3);
+        assert!(moved.on.iter().all(Option::is_none));
+        assert!(state.update(&channels, 2, &strikes, false).is_none());
+        strikes[1] = hit;
+        let attack = state.update(&channels, 2, &strikes, false).unwrap();
+        assert_eq!(attack.on[1].unwrap().0.channel, 3);
         let stop = state.update(&channels, 0, &[None; VOICES], false).unwrap();
         assert_eq!(stop.off[1].unwrap().pitch, 62);
     }

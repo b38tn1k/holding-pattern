@@ -19,6 +19,9 @@ pub(crate) mod project_browser;
 #[path = "project_file.rs"]
 mod project_file;
 
+pub(crate) mod clients;
+mod project_transfer;
+
 slint::include_modules!();
 
 fn display_sequence(panel: &Panel, controls: &Controls) {
@@ -102,6 +105,11 @@ fn display(panel: &Panel, controls: &Controls) {
     );
     let chooser = controls.can_choose_view();
     panel.set_live_overview(controls.live_overview());
+    panel.set_voice_actions(controls.at_voice_actions());
+    panel.set_generator_actions(controls.at_generator_actions());
+    panel
+        .set_targets_frozen(controls.at_generator_actions() && controls.generator_targets_frozen());
+    panel.set_arrangement_actions(controls.at_arrangement_actions());
     if panel.get_selected_voice() != controls.voice as i32 || !panel.get_instrument_monitor() {
         panel.set_displacement_a(i32::from(i16::MIN));
         panel.set_displacement_b(i32::from(i16::MIN));
@@ -347,6 +355,11 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
             }
         }
     }
+    #[cfg(feature = "link")]
+    match crate::link::preference() {
+        Ok(enabled) => controls.link_startup = enabled,
+        Err(e) => controls.status = e.to_string(),
+    }
     controls.output_buffer = match audio::OutputBuffer::load() {
         Ok(value) => value,
         Err(e) if duration.is_some() => return Err(e.into()),
@@ -357,10 +370,13 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
         }
     };
     let parameters = Arc::new(Parameters::new(controls.sound));
+    if let Some(request) = controls.blend_request.take() {
+        parameters.stage_blend(request);
+    }
     if let Some(request) = controls.playback {
         let _ = parameters.resume.force_push(request);
     }
-    if let Some(error) = parameters.publish(controls.audio_state(), None, controls.chain_cursor()) {
+    if let Some(error) = parameters.publish(controls.audio_state(), None, controls.scene_cursor()) {
         controls.status = error;
     }
     if let Some(sweep) = controls.library.as_ref().and_then(|b| b.sweep()) {
@@ -399,157 +415,61 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
     };
     let take = Rc::new(RefCell::new(None::<crate::recording::Take>));
     let musical_take = Rc::new(RefCell::new(None::<crate::take_capture::Take>));
-    let (controls, checkpoint) = wire_controls(
-        &panel,
-        controls,
-        parameters.clone(),
-        playback.is_some().then_some(capture),
-        take.clone(),
-        musical_take.clone(),
-    );
-    let input_timers = [slint::Timer::default(), slint::Timer::default()];
-    let receivers = Rc::new(RefCell::new([
-        crate::input::ReceiverStatus::default(),
-        crate::input::ReceiverStatus::default(),
-        crate::input::ReceiverStatus::default(),
-    ]));
-    type Poll = fn(
-        &std::net::UdpSocket,
-        &mut Controls,
-        &Parameters,
-        &mut crate::input::ReceiverStatus,
-    ) -> bool;
-    let providers = [
-        (
-            "OSC",
-            "PULSE_GARDEN_OSC_LISTEN",
-            "osc-listen.txt",
-            (|s, c, _, status| crate::osc::poll(s, c, status)) as Poll,
-        ),
-        (
-            "CV/gate",
-            "PULSE_GARDEN_CV_LISTEN",
-            "cv-listen.txt",
-            crate::cv::poll as Poll,
-        ),
-    ];
-    for (index, (timer, (name, variable, file, poll))) in
-        input_timers.iter().zip(providers).enumerate()
-    {
-        match crate::input::configured_socket(name, variable, file) {
-            Ok(Some(socket)) => {
-                let receivers = receivers.clone();
-                receivers.borrow_mut()[index].address = Some(socket.local_addr()?);
+    let checkpoint = Rc::new(RefCell::new(project_file::snapshot(&controls)));
+    let controls = Rc::new(RefCell::new(controls));
+    let receivers = Rc::new(RefCell::new(Vec::new()));
+    let _clients = clients::start(clients::Session {
+        panel: panel.as_weak(),
+        controls: controls.clone(),
+        parameters: parameters.clone(),
+        checkpoint: checkpoint.clone(),
+        capture: playback.is_some().then_some(capture),
+        take: take.clone(),
+        musical_take: musical_take.clone(),
+        stats: playback.as_ref().map(|(_, stats)| stats.clone()),
+        receivers: receivers.clone(),
+    });
+    let mut input_timers = Vec::new();
+    for (index, provider) in crate::input::INPUT_PROVIDERS.iter().enumerate() {
+        let mut status = crate::input::ReceiverStatus {
+            id: provider.id,
+            label: provider.label,
+            kind: provider.kind,
+            ..Default::default()
+        };
+        match (provider.open)(&parameters, playback.is_some(), &mut status) {
+            Ok(Some(mut poll)) => {
+                status.active = true;
+                let reports = receivers.clone();
                 let weak = panel.as_weak();
                 let params = parameters.clone();
                 let controls = controls.clone();
+                let timer = slint::Timer::default();
                 timer.start(
                     slint::TimerMode::Repeated,
                     Duration::from_millis(10),
                     move || {
                         let mut c = controls.borrow_mut();
                         params.observe_gesture_clock(&mut c);
-                        if poll(&socket, &mut c, &params, &mut receivers.borrow_mut()[index]) {
-                            if let Some(error) =
-                                params.publish(c.audio_state(), c.queued_scene, c.chain_cursor())
-                            {
-                                c.status = error;
-                            }
+                        if poll(&mut c, &params, &mut reports.borrow_mut()[index]) {
+                            clients::publish_edit(&mut c, &params);
                             if let Some(panel) = weak.upgrade() {
                                 display(&panel, &c);
                             }
                         }
                     },
                 );
+                input_timers.push(timer);
             }
             Ok(None) => {}
             Err(error) => {
-                receivers.borrow_mut()[index].setup_error = Some(error.to_string());
-                eprintln!("{name} input: {error}");
-                controls.borrow_mut().status = format!("{name} input unavailable");
+                status.setup_error = Some(error.to_string());
+                eprintln!("{} input: {error}", provider.label);
+                controls.borrow_mut().status = format!("{} input unavailable", provider.label);
                 display(&panel, &controls.borrow());
             }
         }
-    }
-    let web_stats = playback.as_ref().map(|(_, stats)| stats.clone());
-    let midi_timer = slint::Timer::default();
-    match crate::midi_input::Input::configured(parameters.live_midi.clone()) {
-        Ok(Some(mut input)) => {
-            let has_playback = playback.is_some();
-            receivers.borrow_mut()[2].midi_port = Some(input.port.clone());
-            let receivers = receivers.clone();
-            let controls = controls.clone();
-            let params = parameters.clone();
-            let weak = panel.as_weak();
-            midi_timer.start(
-                slint::TimerMode::Repeated,
-                Duration::from_millis(10),
-                move || {
-                    let mut c = controls.borrow_mut();
-                    params.observe_gesture_clock(&mut c);
-                    if input.poll(
-                        has_playback.then_some(&params),
-                        &mut c,
-                        &mut receivers.borrow_mut()[2],
-                    ) {
-                        if let Some(error) =
-                            params.publish(c.audio_state(), c.queued_scene, c.chain_cursor())
-                        {
-                            c.status = error;
-                        }
-                        if let Some(panel) = weak.upgrade() {
-                            display(&panel, &c);
-                        }
-                    }
-                },
-            );
-        }
-        Ok(None) => {}
-        Err(e) => {
-            receivers.borrow_mut()[2].setup_error = Some(e.to_string());
-            eprintln!("MIDI input: {e}");
-        }
-    }
-    let web_timer = slint::Timer::default();
-    match crate::web::configured() {
-        Ok(Some(mut editor)) => {
-            let weak = panel.as_weak();
-            let params = parameters.clone();
-            let controls = controls.clone();
-            web_timer.start(
-                slint::TimerMode::Repeated,
-                Duration::from_millis(15),
-                move || {
-                    let mut c = controls.borrow_mut();
-                    params.observe_gesture_clock(&mut c);
-                    if let Ok(update) = params.chain_progress.pop()
-                        && c.receive_chain(update)
-                        && let Some(panel) = weak.upgrade()
-                    {
-                        display(&panel, &c);
-                    }
-                    if editor.poll(&mut c, &params, web_stats.as_deref(), &receivers.borrow()) {
-                        if let Some(request) = c.take_chain_request() {
-                            params.stage_chain(request);
-                        }
-                        if let Some(error) =
-                            params.publish(c.audio_state(), c.queued_scene, c.chain_cursor())
-                        {
-                            c.status = error;
-                        }
-                        if let Some(panel) = weak.upgrade() {
-                            display(&panel, &c);
-                        }
-                    }
-                },
-            );
-        }
-        Ok(None) => {}
-        Err(error) => {
-            eprintln!("Web editor: {error}");
-            controls.borrow_mut().status = "Web editor unavailable".into();
-            display(&panel, &controls.borrow());
-        }
+        receivers.borrow_mut().push(status);
     }
     let position_timer = slint::Timer::default();
     if let Some((_, stats)) = &playback {
@@ -570,6 +490,7 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
         let mut readings = [0.0f32; music::VOICES + 2];
         let mut last_clock = None;
         let mut last_label = String::new();
+        let mut diagnostics_update = None;
         let mut storage_update = std::time::Instant::now();
         position_timer.start(
             slint::TimerMode::Repeated,
@@ -587,8 +508,13 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
                         ) {
                             display(&panel, &c);
                         }
+                        if c.at_voice_actions() {
+                            params.observe_playback(&mut c);
+                            panel.set_third_value(c.field(2).1.into());
+                        }
                         let clock = stats.external_tempo().map(|bpm| (bpm, c.sound.running));
                         if clock != last_clock {
+                            c.link_tempo = stats.link_tempo();
                             let label = match clock {
                                 Some((_, false)) => "Paused · Ext".to_owned(),
                                 Some((0, true)) => "Waiting for clock".to_owned(),
@@ -597,6 +523,11 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
                             };
                             panel.set_external_clock_label(label.into());
                             last_clock = clock;
+                        }
+                        if params.observe_phrases(&mut c)
+                            && let Some(panel) = weak.upgrade()
+                        {
+                            display(&panel, &c);
                         }
                         if let Ok(update) = params.chain_progress.pop()
                             && c.receive_chain(update)
@@ -628,7 +559,7 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
                                 && c.editor_voice == cycle.voice()
                                 && c.sound.active_pattern(c.editor_voice).is_none();
                             if c.receive_cycle(cycle) {
-                                params.publish(c.audio_state(), c.queued_scene, c.chain_cursor());
+                                params.publish(c.audio_state(), c.queued_scene, c.scene_cursor());
                                 display(&panel, &c);
                             } else if refresh_sequence {
                                 display_sequence(&panel, &c);
@@ -687,7 +618,7 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
                         if c.finish_recall(
                             params.recalled.load(std::sync::atomic::Ordering::SeqCst),
                         ) {
-                            params.publish(c.audio_state(), None, c.chain_cursor());
+                            params.publish(c.audio_state(), None, c.scene_cursor());
                             display(&panel, &c);
                         }
                     }
@@ -753,6 +684,19 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
                         panel.set_position_label(label.as_str().into());
                         last_label = label;
                     }
+                    if panel.get_audio_health() {
+                        if diagnostics_update.is_none_or(|t: std::time::Instant| {
+                            t.elapsed() >= Duration::from_millis(500)
+                        }) {
+                            let [buffer, time, misses] = stats.report().panel_diagnostics();
+                            panel.set_observed_buffer(buffer.into());
+                            panel.set_callback_time(time.into());
+                            panel.set_callback_misses(misses.into());
+                            diagnostics_update = Some(std::time::Instant::now());
+                        }
+                    } else {
+                        diagnostics_update = None;
+                    }
                     if controls.borrow().at_record() {
                         panel.set_ok_label(
                             if recording.is_some() {
@@ -763,7 +707,7 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
                             .into(),
                         );
                         if storage_update.elapsed() >= Duration::from_millis(500) {
-                            if let Ok(dir) = crate::storage::data_dir()
+                            if let Ok(dir) = crate::recording::recordings_dir()
                                 && let Some(parent) = dir.ancestors().find(|p| p.exists())
                                 && let Ok(mib) = crate::recording::available_mib(parent)
                             {
@@ -780,12 +724,13 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
     let weak = panel.as_weak();
     let flush = move || {
         let mut controls = controls.borrow_mut();
+        parameters.observe_phrases(&mut controls);
         if controls.finish_recall(
             parameters
                 .recalled
                 .load(std::sync::atomic::Ordering::SeqCst),
         ) {
-            parameters.publish(controls.audio_state(), None, controls.chain_cursor());
+            parameters.publish(controls.audio_state(), None, controls.scene_cursor());
             if let Some(panel) = weak.upgrade() {
                 display(&panel, &controls);
             }
@@ -812,6 +757,7 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
         Duration::from_secs(2),
         flush.clone(),
     );
+    crate::touchpad::connect(&panel);
     let result = panel.run();
     autosave_timer.stop();
     flush();
@@ -829,12 +775,17 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
 }
 
 #[derive(Default)]
-struct SampleJob {
-    worker: Option<std::thread::JoinHandle<std::result::Result<usize, String>>>,
+struct FileJob {
+    worker: Option<std::thread::JoinHandle<std::result::Result<FileResult, String>>>,
     timer: slint::Timer,
 }
 
-impl Drop for SampleJob {
+enum FileResult {
+    Sample(usize),
+    Library(String),
+}
+
+impl Drop for FileJob {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -842,26 +793,28 @@ impl Drop for SampleJob {
     }
 }
 
-fn wire_controls(
-    panel: &Panel,
-    controls: Controls,
-    parameters: Arc<Parameters>,
-    capture: Option<Arc<crate::recording::Capture>>,
-    take: Rc<RefCell<Option<crate::recording::Take>>>,
-    musical_take: Rc<RefCell<Option<crate::take_capture::Take>>>,
-) -> (Rc<RefCell<Controls>>, Rc<RefCell<music::project::Project>>) {
+const PANEL_CLIENT: clients::InterfaceClient = clients::InterfaceClient {
+    label: "Panel",
+    attach: attach_panel,
+};
+
+fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
+    let panel = session.panel.upgrade().ok_or("panel window closed")?;
+    let controls = session.controls.clone();
+    let checkpoint = session.checkpoint.clone();
+    let parameters = session.parameters.clone();
+    let capture = session.capture.clone();
+    let take = session.take.clone();
+    let musical_take = session.musical_take.clone();
     let view_names: Vec<slint::SharedString> = crate::controls::View::ALL
         .iter()
         .map(|v| v.name().into())
         .collect();
     panel.set_view_names(Rc::new(slint::VecModel::from(view_names)).into());
-    display(panel, &controls);
-    let checkpoint = Rc::new(RefCell::new(project_file::snapshot(&controls)));
-    let controls = Rc::new(RefCell::new(controls));
-    let state = (controls.clone(), checkpoint.clone());
+    display(&panel, &controls.borrow());
     let weak = panel.as_weak();
 
-    let render_job = Rc::new(RefCell::new(SampleJob::default()));
+    let file_job = Rc::new(RefCell::new(FileJob::default()));
     let live_controls = Rc::downgrade(&controls);
     let inputs = parameters.clone();
     panel.on_button_input(move |code, down, pointer| inputs.button_input(code, down, pointer));
@@ -931,7 +884,7 @@ fn wire_controls(
             }
         }
     });
-    panel.on_button(move |code| {
+    panel.on_dispatch_button(move |code, repeated| {
         if code == 10 {
             let _ = slint::quit_event_loop();
             return;
@@ -952,6 +905,7 @@ fn wire_controls(
             }
             return;
         }
+        parameters.observe_phrases(&mut controls);
         if let Ok(update) = parameters.chain_progress.pop() {
             controls.receive_chain(update);
         }
@@ -974,7 +928,7 @@ fn wire_controls(
                 parameters.publish(
                     controls.audio_state(),
                     controls.queued_scene,
-                    controls.chain_cursor(),
+                    controls.scene_cursor(),
                 );
                 if let Some(panel) = weak.upgrade() {
                     display(&panel, &controls);
@@ -998,11 +952,28 @@ fn wire_controls(
         }
         if controls.at_cycle_capture() && code == 11 && capture.is_none() {
             controls.status = "Audio unavailable".into();
-        } else if (controls.at_import() || controls.at_render()) && code == 11 {
+        } else if (controls.at_import()
+            || controls.at_render()
+            || controls.at_project_import()
+            || controls.at_project_export()
+            || controls.at_sound_import()
+            || controls.at_sound_export()
+            || controls.at_take_export()
+            || controls.at_master_export())
+            && code == 11
+        {
+            let export_take = controls.at_take_export();
+            let export_master = controls.at_master_export();
+            let import_sound = controls.at_sound_import();
+            let export_sound = controls
+                .at_sound_export()
+                .then_some(controls.sound_export_slot);
             let importing = controls.at_import();
-            let mut job = render_job.borrow_mut();
+            let import_project = controls.at_project_import();
+            let export_project = controls.at_project_export();
+            let mut job = file_job.borrow_mut();
             if job.worker.is_some() {
-                controls.status = "Sample job active".into();
+                controls.status = "File transfer active".into();
             } else {
                 let project = project_file::snapshot(&controls);
                 let voice = controls.voice;
@@ -1011,7 +982,37 @@ fn wire_controls(
                 let source = controls.import_files.get(controls.import_index).cloned();
                 let normalize = controls.import_normalize;
                 let bank = parameters.sample_bank();
-                let render = move || -> crate::Result<usize> {
+                let render = move || -> crate::Result<FileResult> {
+                    if export_master {
+                        return project_transfer::export_master(
+                            source.as_deref().ok_or("No finished masters")?,
+                        )
+                        .map(FileResult::Library);
+                    }
+                    if export_take {
+                        return project_transfer::export_take(
+                            source.as_deref().ok_or("No finished takes")?,
+                        )
+                        .map(FileResult::Library);
+                    }
+                    if import_sound {
+                        return project_transfer::import_sound(
+                            source.as_deref().ok_or("No sound bundles")?,
+                        )
+                        .map(FileResult::Library);
+                    }
+                    if let Some(slot) = export_sound {
+                        return project_transfer::export_sound(slot).map(FileResult::Library);
+                    }
+                    if import_project {
+                        let bundle = source.as_deref().ok_or("No project bundles")?;
+                        return project_transfer::import_to_library(bundle)
+                            .map(FileResult::Library);
+                    }
+                    if export_project {
+                        return project_transfer::export_to_files(&project)
+                            .map(FileResult::Library);
+                    }
                     let slot = if slot != 0 {
                         slot
                     } else {
@@ -1039,22 +1040,34 @@ fn wire_controls(
                     } else {
                         crate::resample::render_snapshot(&project, voice, settings, slot)?;
                     }
-                    Ok(slot)
+                    Ok(FileResult::Sample(slot))
                 };
                 match std::thread::Builder::new()
-                    .name("sample-render".into())
+                    .name("panel-file-transfer".into())
                     .spawn(move || render().map_err(|e| e.to_string()))
                 {
                     Err(e) => controls.status = format!("Render: {e}"),
                     Ok(worker) => {
                         job.worker = Some(worker);
-                        controls.status = if importing {
+                        controls.status = if export_take {
+                            "Rendering take"
+                        } else if export_master {
+                            "Copying master"
+                        } else if import_sound {
+                            "Importing sound"
+                        } else if export_sound.is_some() {
+                            "Exporting sound"
+                        } else if import_project {
+                            "Importing project"
+                        } else if export_project {
+                            "Exporting project"
+                        } else if importing {
                             "Importing WAV"
                         } else {
                             "Rendering sample"
                         }
                         .into();
-                        let job_ref = Rc::downgrade(&render_job);
+                        let job_ref = Rc::downgrade(&file_job);
                         let controls_ref = live_controls.clone();
                         let panel_ref = weak.clone();
                         job.timer.start(
@@ -1072,13 +1085,14 @@ fn wire_controls(
                                     .take()
                                     .unwrap()
                                     .join()
-                                    .unwrap_or_else(|_| Err("Render worker failed".into()));
+                                    .unwrap_or_else(|_| Err("File worker failed".into()));
                                 if let (Some(c), Some(p)) =
                                     (controls_ref.upgrade(), panel_ref.upgrade())
                                 {
                                     let mut c = c.borrow_mut();
                                     c.status = match result {
-                                        Ok(slot) => {
+                                        Ok(FileResult::Library(message)) => message,
+                                        Ok(FileResult::Sample(slot)) => {
                                             c.sample_slot = slot;
                                             format!(
                                                 "{} slot {slot:02}",
@@ -1160,7 +1174,7 @@ fn wire_controls(
                 };
             } else if let Some(capture) = &capture {
                 let start = || -> crate::Result<crate::recording::Take> {
-                    let folder = crate::storage::data_dir()?.join("recordings");
+                    let folder = crate::recording::recordings_dir()?;
                     let stamp = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_millis();
@@ -1182,7 +1196,10 @@ fn wire_controls(
         } else if (controls.input_editor_open()
             || (controls.editing && !controls.tools_open && !controls.choosing_range))
             && code == 9
-            || ((old_sweep.is_some() || controls.sound.routed_blend.is_some()) && code == 11)
+            || (code == 11
+                && (controls.at_project_save()
+                    || old_sweep.is_some()
+                    || controls.sound.routed_blend.is_some()))
         {
             match project_file::save(&controls) {
                 Ok(()) => {
@@ -1197,9 +1214,26 @@ fn wire_controls(
         } else {
             parameters.observe_gesture_clock(&mut controls);
             let was_importing = controls.at_import();
-            controls.button(code);
-            if controls.at_import() && !was_importing {
-                match crate::sample_import::local_wavs() {
+            let was_master_export = controls.at_master_export();
+            let was_take_export = controls.at_take_export();
+            let was_sound_import = controls.at_sound_import();
+            let was_project_import = controls.at_project_import();
+            controls.handle_button(code, repeated);
+            let files = if controls.at_take_export() && !was_take_export {
+                Some(project_transfer::finished_recordings("jsonl"))
+            } else if controls.at_master_export() && !was_master_export {
+                Some(project_transfer::finished_recordings("wav"))
+            } else if controls.at_project_import() && !was_project_import {
+                Some(project_transfer::local_bundles("project.json"))
+            } else if controls.at_sound_import() && !was_sound_import {
+                Some(project_transfer::local_bundles("sound.json"))
+            } else if controls.at_import() && !was_importing {
+                Some(crate::sample_import::local_wavs())
+            } else {
+                None
+            };
+            if let Some(files) = files {
+                match files {
                     Ok(files) => {
                         controls.import_files = files;
                         controls.import_index = 0;
@@ -1211,8 +1245,17 @@ fn wire_controls(
                 }
             }
         }
-        if let Some(request) = controls.take_chain_request() {
-            parameters.stage_chain(request);
+        if let Some(request) = controls.blend_request.take() {
+            parameters.stage_blend(request);
+        }
+        if let Some(request) = controls.take_phrase_request() {
+            parameters.stage_phrases(request);
+        }
+        if let Some(request) = controls.take_chain_request()
+            && let Err(e) = parameters.stage_chain(request)
+        {
+            controls.stop_chain();
+            controls.status = e.to_string();
         }
         if controls.queued_scene.is_some() && capture.is_none() {
             controls.queued_scene = None;
@@ -1227,7 +1270,7 @@ fn wire_controls(
         if let Some(error) = parameters.publish(
             controls.audio_state(),
             controls.queued_scene,
-            controls.chain_cursor(),
+            controls.scene_cursor(),
         ) {
             controls.status = error;
         }
@@ -1239,7 +1282,7 @@ fn wire_controls(
             display(&panel, &controls);
         }
     });
-    state
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -1264,14 +1307,20 @@ mod tests {
         if let Some(request) = controls.playback {
             let _ = parameters.resume.force_push(request);
         }
-        let (live, _) = wire_controls(
-            &panel,
-            controls,
-            parameters.clone(),
-            None,
-            Default::default(),
-            Default::default(),
-        );
+        let checkpoint = Rc::new(RefCell::new(project_file::snapshot(&controls)));
+        let live = Rc::new(RefCell::new(controls));
+        attach_panel(&clients::Session {
+            panel: panel.as_weak(),
+            controls: live.clone(),
+            parameters: parameters.clone(),
+            checkpoint,
+            capture: None,
+            take: Default::default(),
+            musical_take: Default::default(),
+            stats: None,
+            receivers: Default::default(),
+        })
+        .unwrap();
         panel.window().set_size(LogicalSize::new(256.0, 144.0));
         panel.show().unwrap();
 
@@ -1322,6 +1371,18 @@ mod tests {
                 .window()
                 .dispatch_event(WindowEvent::KeyReleased { text });
         };
+        // FlipCTL can report a held action as several ordinary KeyPressed events.
+        for expected in [false, true] {
+            for _ in 0..4 {
+                panel
+                    .window()
+                    .dispatch_event(WindowEvent::KeyPressed { text: "z".into() });
+                assert_eq!(panel.get_playing(), expected);
+            }
+            panel
+                .window()
+                .dispatch_event(WindowEvent::KeyReleased { text: "z".into() });
+        }
         press(Key::RightArrow.into());
         assert_eq!(panel.get_state_label(), "Playing  ·  125 BPM");
         press("x".into());

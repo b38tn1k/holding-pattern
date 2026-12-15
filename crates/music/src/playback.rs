@@ -16,6 +16,9 @@ pub struct PlaybackCheckpoint {
     pub modulation: ControlClock,
     /// Strike, starting pulse, repeat window and nominal track division.
     pub repeats: [Option<(Event, u64, u64, u64)>; VOICES],
+    /// Includes instruments waiting for the next bar to re-enter.
+    #[serde(default)]
+    pub removed_voices: u8,
     pub last_subdivision: [u8; VOICES],
 }
 

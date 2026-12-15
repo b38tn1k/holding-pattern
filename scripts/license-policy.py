@@ -1,5 +1,6 @@
 """Audit Cargo's selected graph against reviewed GPL-3.0-compatible expressions."""
 import sys
+from pathlib import Path
 
 # Full expressions are deliberate. Any new expression requires a review even when
 # it contains a familiar identifier. For Slint, the project elects GPL-3.0-only.
@@ -34,10 +35,12 @@ ALLOWED = {
 }
 
 packages = {}
+checkout_prefix = f" ({Path.cwd()}/"
 for line in sys.stdin:
     if "|" not in line:
         continue
     package, expression = line.rstrip().split("|", 1)
+    package = package.replace(checkout_prefix, " (")
     packages[package] = expression.removesuffix(" (*)").strip()
 
 if not packages:

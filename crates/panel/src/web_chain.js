@@ -2,21 +2,23 @@ const chainEditor=(()=>{
   const step=el("chain-step"),fields=el("chain-fields"),msg=text=>el("chain-message").textContent=text;
   let project=null,previous=[],draft=[],index=0,dirty=false,busy=false;
   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-  const rows=[["slot","Scene slot",1,4],["hold_bars","Hold bars",1,64],["fade_bars","Fade bars",0,64],
+  const rows=[["slot","Scene slot",1,4],["hold_bars","Hold bars",1,64],["fade_bars","Fade bars",0,64],["curve","Fade curve"],
     ["repeats","Repeats",1,64],["advance_chance","Advance chance (%)",0,100],["follow","Follow"]];
+  const choices={follow:[["Next","Next"],["Restart","Restart"],["Stop","Stop"]],
+    curve:[["Linear","Linear"],["EaseIn","Ease in"],["EaseOut","Ease out"]]};
   function mark(){dirty=true;msg("Staged changes");}
   function draw(){
     index=Math.min(index,Math.max(0,draft.length-1));step.replaceChildren();fields.replaceChildren();
     draft.forEach((s,i)=>{const o=node("option",(i+1)+" · Scene "+s.slot);o.value=i;step.append(o);});
     step.value=index;step.disabled=!draft.length;
     if(draft.length)for(const [key,label,min,max] of rows){
-      const wrap=node("label",label),input=node(key==="follow"?"select":"input");
+      const wrap=node("label",label),input=node(choices[key]?"select":"input");
       input.setAttribute("aria-label",label);
-      if(key==="follow")for(const v of ["Next","Restart","Stop"])input.append(node("option",v));
+      if(choices[key])for(const [value,title] of choices[key]){const opt=node("option",title);opt.value=value;input.append(opt);}
       else{input.type="number";input.min=min;input.max=max;input.required=true;}
       input.value=draft[index][key];
       input.oninput=()=>{
-        draft[index][key]=key==="follow"?input.value:input.valueAsNumber;
+        draft[index][key]=choices[key]?input.value:input.valueAsNumber;
         if(key==="slot")step.selectedOptions[0].textContent=(index+1)+" · Scene "+input.value;
         mark();buttons(lastView);
       };
@@ -30,7 +32,7 @@ const chainEditor=(()=>{
     const b=node("button",label);b.type="button";b.id="chain-"+id;
     b.onclick=()=>{action();mark();draw();buttons(lastView);};el("chain-tools").append(b);
   }
-  tool("add","Insert step",()=>{if(draft.length)++index;draft.splice(index,0,{slot:1,hold_bars:1,fade_bars:0,repeats:1,advance_chance:100,follow:"Next"});});
+  tool("add","Insert step",()=>{if(draft.length)++index;draft.splice(index,0,{slot:1,hold_bars:1,fade_bars:0,curve:"Linear",repeats:1,advance_chance:100,follow:"Next"});});
   tool("remove","Remove step",()=>draft.splice(index,1));
   function move(to){const [item]=draft.splice(index,1);draft.splice(to,0,item);index=to;}
   tool("up","Move earlier",()=>move(index-1));tool("down","Move later",()=>move(index+1));

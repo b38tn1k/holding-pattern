@@ -7,17 +7,67 @@ The workspace was empty and its exposed `.git` directory did not contain reposit
 - `.local/cargo` and `.local/rustup` contain the Cargo cache, Rust 1.92.0, rustfmt, clippy, and the AArch64 Rust standard library.
 - `.local/debs` and `.local/sysroot` hold Ubuntu ALSA development metadata for x86-64, the GCC 13 ARM64 compiler and glibc 2.39 sysroot, and QEMU user mode. `scripts/cargo-local` points the linker at the host's existing versioned ALSA runtime when building with the extracted native package.
 - The deployment follow-up added Ubuntu ARM64 ALSA 1.2.11-1ubuntu0.6 to `.local/sysroot` and extracted Ubuntu QEMU system, AArch64 UEFI, btrfs tools, and PulseAudio utilities into `.local/emulator-tools`. The cross and emulator scripts detect both sets automatically. The emulator wrapper points a workspace-local copy of the pinned tool at the extracted UEFI firmware.
-- `.local/upstream` has the 17 pinned checkouts. Re-run `scripts/upstreams` to populate these from a fresh checkout. The checkouts serve as references except for the Plaits revision Cargo fetches and the tools invoked by the package and emulator scripts.
+- `.local/upstream` holds the pinned checkouts. Re-run `scripts/upstreams` to populate these from a fresh checkout. The checkouts serve as references except for the Plaits revision Cargo fetches and the tools invoked by the package and emulator scripts.
 - Build outputs live in `target/`. The demo WAV and packaging outputs belong in `out/`.
 
 On a normal Ubuntu host, use the [Ubuntu setup prerequisites](OVERVIEW.md#run-on-ubuntu-2404) and the standard apt packages for the cross compiler and QEMU. Project scripts acquire no root privileges. Cargo dependencies are locked in `Cargo.lock` and Git checkouts in `upstream.lock`.
+
+## Register a sequence transformer
+
+Add a Rust module under `crates/music/src/transform/`, declare it in `transform.rs` and append its entry to the `modules` list in `register_transformers!`. The entry supplies a variant name, panel label and function matching `SequenceTransformer`. The variant’s snake_case spelling is its protocol ID. Keep published names and registration order stable. The panel and the browser read the same registry.
+
+The function receives the mutable performance, a zero-based instrument index, an inclusive range of zero-based steps and direction (−1 or +1). The panel and web editor call `try_adjust` to validate the written phrase and range before dispatch. A module that rejects an edit returns a `TransformError` before changing the performance. The panel owns undo and redo. The browser checks its expected loop length before applying an edit. The existing Pitch order module shows how to change notes while keeping expression and rests in place. [Pitch order implementation](../crates/music/src/transform/pitch_order.rs)
+
+## Register an event generator
+
+Implement an `EventGenerator` in the music crate and register its function and performer-facing name in `PatternSource::generator`. For a new source, append its variant to `PatternSource` and its `ALL` list. Existing variant names appear in project files and their positions appear in parameter and scene data. The panel and browser read the registered name. Drum fills shows how a generator can supply extra strikes to the shared written and Euclidean event paths. [Compiled generator interface](../crates/music/src/arrangement/event_generator.rs)
+
+The audio clock calls the function once per resolved instrument onset. `EventStep` supplies the effective performance, instrument index, logical step, source step, frozen or current cycle, seed and active harmony. Return a rest or a sounding event with the pitch to retain in a captured phrase. Keep mutable musical memory in the instrument’s `GeneratorState`, which is checkpointed between pulses. Give new state fields serde defaults for existing project files. Keep generator work bounded and free of allocation, locks and I/O. The sequencer applies the channel trigger chance, accent depth and ratchet adjustment after generation.
+
+## Register a modulation source
+
+Register the function in `Wave::modulation_source`. Choose `Clocked` for sources sampled at the project's control rate. Its function reads phase, cycle, the route’s deterministic random stream, recorded gesture and editable points. Choose `Live` for sources that follow note, controller, transport or generator changes in the current routing stage. Its function reads the base and effective performance, the destination instrument and its latched event, step or pulse. Return a bipolar value in −1 to +1, or return `None` from a live source while its input is unavailable. Keep both callbacks bounded and allocation-free. The clock handles scaling, slew and combining destinations. [Source functions and registration](../crates/music/src/control_clock/source.rs)
+
+For a new source append the variant to `Wave`, its `ALL` list and its label table. Preserve existing names and positions for project and scene recall. The panel’s Modulation view and the web route editor use this same catalog.
+
+## Register an instrument engine
+
+Implement `engine::instruments::InstrumentEngine` in a compiled Rust module. Its factory constructs one independent instance per channel before playback. Each block supplies the effective channel parameters, optional sequenced or live event, transport and gate timing, and a borrowed stereo clip for sample playback. Render up to 24 stereo frames at 48 kHz into the supplied block. Channel processing, metering and effects sends follow the instrument. Keep rendering, release, choke and reset bounded and allocation-free. [Instrument interface](../crates/engine/src/instruments.rs)
+
+The standard factories register the Rust Plaits voices for slot zero and the sampler for positive slots. The sampler reports active playheads so that retiring channels can finish a one-shot or release. Plaits reports the number of voices it rendered in the block. To supply an alternative compiled implementation for either source, pass `InstrumentFactories` and the desired channel processors to `Engine::with_instrument_engines`. Both the desktop and the ARM64 application use the standard factories. Project sound selections retain their existing model and slot values.
+
+## Register an input provider
+
+Define an `InputProvider` in the panel module for your device or protocol. Append it to `INPUT_PROVIDERS` in `crates/panel/src/input.rs`. Give it a unique stable ID, a performer-facing label, a diagnostics kind and an open function. Existing entries keep their positions in the web API. The panel opens each provider independently at startup, and the web diagnostics use the registry labels. [Input provider interface](../crates/panel/src/input.rs)
+
+The open function receives the shared audio parameters, playback availability and a receiver report. Return `Ok(None)` for an unconfigured provider, an error for setup failure, or a `PollInput` closure that owns the open connection. The panel polls active providers every 10 ms. Bound the work per poll and report whether the controls changed so the panel can publish the edit. For callback-based input, hand messages across a bounded queue. MIDI keeps its direct note queue and waits for playback to acknowledge transport changes. OSC and simulated CV/gate use `open_datagram` and process up to 32 datagrams per poll.
+
+## Register an output provider
+
+Implement `FrameOutput` and add the provider’s stable ID, display label and factory to `OUTPUT_PROVIDERS` in `crates/panel/src/output.rs`. The factory runs before CPAL starts. Return `Ok(None)` for a disabled route, a setup error if a configured route fails, or a `Connection` containing the sender and its optional worker handle.
+
+The audio thread calls each active sender after rendering a frame. Use its frame number for sample-stamped events and its buffer start and offset for scheduled delivery. The performance and engine references are valid for that call. Keep device writes on the worker and use a bounded, nonblocking queue from the callback. Shutdown drops the stream and its senders before joining the workers.
+
+## Register an interface client
+
+Register an `InterfaceClient` in `CLIENTS` in `crates/panel/src/ui/clients.rs`. Its attach function runs once on the panel thread. The Slint panel binds window events there. The optional web editor binds a loopback listener and returns a `QueuedClient` to process its bounded request queue. A disabled client can return `Ok(None)`. A client that fails to attach reports an error, and the remaining clients still run.
+
+Each queued client receives the same editable controls, audio parameters, optional playback statistics and input-provider reports. Process a bounded number of requests per poll and return true when a command changes musical state. The host stages phrase and chain changes, publishes the audio state and refreshes the panel. Read-only requests leave the audio revision intact. The web client processes up to eight requests per poll and its network thread never borrows the panel’s state.
+
+## Register a channel audio processor
+
+Implement `engine::processors::ChannelProcessor` in a compiled Rust module. Its `process_block` method edits one `StereoBlock` in place and reads the instrument’s effective `Channel` settings, including modulation. The engine runs at 48 kHz and supplies 24 stereo frames per block. Construct any DSP nodes and allocate buffers in the factory. Keep the callback free of allocations, locks and I/O.
+
+Add a factory to `CHANNEL_PROCESSORS` at the desired position to use it in both the instrument and the offline renderer. Each instrument gets its own instance. The stock order is drive, low-pass, high-pass, followed by channel metering and the delay and reverb sends. For an alternate compiled chain, pass its factories to `Engine::with_channel_processors`; an empty slice bypasses the channel effects. [Processor interface](../crates/engine/src/processors.rs)
+
+The desktop launcher and ARM64 release include the Link SDK. Install a C++17 compiler, run `scripts/upstreams` from a checkout, then use `scripts/run-desktop 1`. For a direct Cargo build, add `--features link`. Source releases include the pinned Link and Asio headers and notices under `packaging/` for offline builds.
 
 ## ARM64
 
 Use a GNU ARM64 compiler and an ARM64 ALSA development package. On Ubuntu, configure arm64 apt sources on `ports.ubuntu.com` for Noble before installing the foreign-architecture package. Keep the existing amd64 apt sources restricted to amd64. A sysroot with ARM64 ALSA is also supported.
 
 ```sh
-sudo apt install gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static
+sudo apt install gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user-static
 # After configuring arm64 apt sources
 sudo apt install libasound2-dev:arm64
 scripts/cross flipper
@@ -81,6 +131,8 @@ For a named guest, add `-n NAME` after `audio` or `apps`. The first soft key tog
 Install Ubuntu's `just` package and use `just --list` at the repository root. This workspace also has a copy at `.local/sysroot/usr/bin/just`. After the README host prerequisites are installed, `just setup` fetches locked dependencies and checks the native workspace. Use `just dev` for the enlarged desktop instrument, `just sim` for native panel resolution, and `just emu` to start Flipper OS build 2517. The emulator recipe boots the OS. The package installation and launch smoke test is documented above.
 
 ## Build the source and binary release
+
+Use `scripts/verify-release /path/to/releases` from the matching checkout to recheck a locally built release pair and its SHA-256 sidecars. The command needs Python 3.11+, the pinned Rust toolchain, GNU tar, zstd, unsquashfs and temporary space for the expanded source archive. It resolves Cargo’s ARM64 graph offline using the released vendor tree and an empty Cargo cache, then compares expected notices with files extracted from the AppImage. It also checks the application sources, factory content, icon and pinned runtime source archives. `just release` runs this check after packaging.
 
 From a development checkout, run `scripts/upstreams` once and then `just release`. Distribute the ARM64 AppImage, `holding-pattern-source.tar.zst` and their two SHA-256 files together. The archive includes the workspace, UI, factory projects, packaging icon, lockfiles, build scripts and vendored Cargo packages. The six static library source tarballs in `packaging/runtime-deps/` match the libfuse and squashfuse downloads in the runtime build recipe and the musl, zlib, zstd and mimalloc source digests in the pinned Alpine recipes. It includes the FlipCTL staging files at the revision in `upstream.lock` and the tagged source and build recipes for the type-2 runtime embedded at the front of the AppImage.
 

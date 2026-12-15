@@ -40,6 +40,125 @@ unsafe impl GlobalAlloc for TrackedAllocator {
 static ALLOCATOR: TrackedAllocator = TrackedAllocator;
 
 #[test]
+fn compiled_processors_run_in_order_with_private_state_before_channel_metering() {
+    use engine::processors::{ChannelProcessor, StereoBlock};
+    use music::modulation::Channel;
+
+    struct Counter(u8);
+    impl ChannelProcessor for Counter {
+        fn process_block(&mut self, audio: &mut StereoBlock, channel: &Channel) {
+            self.0 += 1;
+            audio.fill([f32::from(self.0 + channel.drive) / 128.0; 2]);
+        }
+    }
+    struct Double;
+    impl ChannelProcessor for Double {
+        fn process_block(&mut self, audio: &mut StereoBlock, _: &Channel) {
+            for frame in audio {
+                frame[0] *= 2.0;
+            }
+        }
+    }
+    let mut state = Performance {
+        channel_count: 2,
+        ..Default::default()
+    };
+    state.channels[0].drive = 0;
+    state.channels[1].drive = 8;
+    let mut engine = Engine::with_channel_processors(
+        state.seed,
+        Default::default(),
+        &[|| Box::new(Counter(0)), || Box::new(Double)],
+    );
+    OPERATIONS.set(0);
+    TRACK.set(true);
+    for block in 1_u8..=3 {
+        for _ in 0..music::control_clock::BLOCK {
+            engine.frame(&state);
+        }
+        let peaks = engine.take_channel_peaks();
+        assert_eq!(peaks[0], f32::from(block) / 64.0);
+        assert_eq!(peaks[1], f32::from(block + 8) / 64.0);
+    }
+    TRACK.set(false);
+    assert_eq!(OPERATIONS.get(), 0);
+}
+
+#[test]
+fn compiled_instrument_engines_receive_live_events_and_switch_without_allocating() {
+    use engine::{
+        instruments::{InstrumentBlock, InstrumentEngine, InstrumentFactories},
+        processors::StereoBlock,
+    };
+
+    #[derive(Default)]
+    struct KeyVoice(Option<u8>);
+    impl InstrumentEngine for KeyVoice {
+        fn render(&mut self, audio: &mut StereoBlock, input: &InstrumentBlock<'_>) -> u8 {
+            if let Some(event) = input.event {
+                assert!(input.live_hit);
+                self.0 = Some(event.note as u8);
+            }
+            audio.fill([f32::from(self.0.unwrap_or_default()) / 128.0; 2]);
+            u8::from(self.0.is_some())
+        }
+        fn release_live(&mut self, key: Option<u8>) {
+            if key.is_none() || self.0 == key {
+                self.0 = None;
+            }
+        }
+        fn deactivate(&mut self) {
+            self.0 = None;
+        }
+    }
+
+    struct Sample;
+    impl InstrumentEngine for Sample {
+        fn render(&mut self, audio: &mut StereoBlock, input: &InstrumentBlock<'_>) -> u8 {
+            audio.fill(input.clip[0]);
+            1
+        }
+        fn deactivate(&mut self) {}
+    }
+    let bank = std::sync::Arc::new(engine::SampleBank::default());
+    bank.insert(1, vec![[0.25, -0.5]]);
+    let mut state = Performance {
+        channel_count: 2,
+        running: false,
+        ..Default::default()
+    };
+    let mut engine = Engine::with_instrument_engines(
+        state.seed,
+        bank,
+        InstrumentFactories {
+            synthesis: || Box::<KeyVoice>::default(),
+            sample: || Box::new(Sample),
+        },
+        &[],
+    );
+    fn block(engine: &mut Engine, state: &Performance) -> [f32; 2] {
+        for _ in 0..music::control_clock::BLOCK {
+            engine.frame(state);
+        }
+        engine.take_channel_peaks()[..2].try_into().unwrap()
+    }
+    OPERATIONS.set(0);
+    TRACK.set(true);
+    engine.live_note(0, 64, 90);
+    engine.live_note(1, 96, 90);
+    assert_eq!(block(&mut engine, &state), [0.5, 0.75]);
+    assert_eq!(engine.voice_activity().0, 2);
+    state.channels[0].sample_slot = 1;
+    engine.live_note(1, 96, 0);
+    assert_eq!(block(&mut engine, &state), [0.5, 0.0]);
+    state.channels[0].sample_slot = 0;
+    assert_eq!(block(&mut engine, &state), [0.0, 0.0]);
+    assert_eq!(engine.voice_activity().0, 0);
+    TRACK.set(false);
+    assert_eq!(OPERATIONS.get(), 0);
+}
+
+#[test]
 fn rendering_and_model_switches_allocate_nothing() {
     let mut engine = Engine::new(3576);
     let mut state = Performance {
@@ -352,6 +471,62 @@ fn timed_scene_follows_tempo_pause_and_downbeat_without_allocations() {
     assert_eq!(OPERATIONS.get(), 0);
     assert!(peak > 0.01);
     assert_eq!(ended, Some(65_976));
+}
+
+#[test]
+fn transport_scene_preserves_the_triggering_pulse_and_drives_the_routed_clock() {
+    use music::scene::{MixScope, MixerScene, RoutedBlend};
+    let mut live = Performance {
+        tempo: 197,
+        swing: 71,
+        ..Default::default()
+    };
+    let end = Performance {
+        tempo: 53,
+        swing: 51,
+        ..live
+    };
+    let start = MixerScene::capture_scoped(&live, MixScope::Transport);
+    let target = MixerScene::capture_scoped(&end, MixScope::Transport);
+    let mut engine = Engine::new(live.seed);
+    let mut reference = Engine::new(live.seed);
+    let mut manual = live;
+    let mut last = None;
+    OPERATIONS.set(0);
+    TRACK.set(true);
+    for _ in 0..120_000 {
+        let expected_pulse = reference.upcoming_pulse(&manual);
+        let pulse = engine.scene_pulse(&live);
+        assert_eq!(pulse, expected_pulse);
+        if pulse == Some(97) {
+            target.recall(&mut live);
+        }
+        if pulse == Some(194) {
+            live.routed_blend = Some(RoutedBlend {
+                start,
+                target,
+                slot: 1,
+            });
+            live.scene_position = 50;
+        }
+        engine.frame(&live);
+        reference.frame(&manual);
+        assert_eq!(engine.frame_pulse(), reference.frame_pulse());
+        if let Some(pulse) = pulse {
+            last = Some(pulse);
+            if pulse == 97 {
+                manual.tempo = end.tempo;
+                manual.swing = end.swing;
+            }
+            if pulse == 194 {
+                manual.tempo = 125;
+                manual.swing = 61;
+            }
+        }
+    }
+    TRACK.set(false);
+    assert_eq!(OPERATIONS.get(), 0);
+    assert!(last.unwrap() > 300);
 }
 
 #[test]
@@ -742,6 +917,78 @@ fn live_midi_layers_held_notes_and_releases_by_pitch_while_transport_is_stopped(
 }
 
 #[test]
+fn routed_scene_drives_keyboard_input_midi_output_and_cv_from_the_same_block() {
+    use music::{
+        Parameter,
+        midi::Note,
+        modulation::{Combine, PlaybackMode, Route, Wave},
+        scene::{MixScope, MixerScene, RoutedBlend},
+    };
+    let bank = std::sync::Arc::new(engine::SampleBank::default());
+    bank.insert(17, vec![[0.4; 2]; 960]);
+    let mut state = Performance {
+        running: false,
+        ..Default::default()
+    };
+    state.channels[0].sample_slot = 17;
+    state.channels[0].sample_region.mode = PlaybackMode::Loop;
+    state.channels[0].midi_input = 1;
+    state.channels[0].cv_value = -80;
+    state.channels[1].midi_channel = 4;
+    let start = MixerScene::capture_scoped(&state, MixScope::Routing);
+    let mut end = state;
+    end.channels[0].midi_input = 7;
+    end.channels[0].cv_value = 60;
+    end.channels[1].midi_channel = 13;
+    state.routed_blend = Some(RoutedBlend {
+        slot: 1,
+        start,
+        target: MixerScene::capture_scoped(&end, MixScope::Routing),
+    });
+    state.routes[0][0] = Route {
+        source: Wave::TouchX,
+        target: Parameter::ScenePosition,
+        unipolar: true,
+        depth: 100,
+        combine: Combine::Replace,
+        ..Default::default()
+    };
+    let mut engine = Engine::with_samples(state.seed, bank);
+    let mut observe = |x, channel| {
+        state.touch_xy[0] = x;
+        if let Some(channel) = channel {
+            engine.route_live_note(
+                &state,
+                Some(Note {
+                    channel,
+                    key: 62,
+                    velocity: 100,
+                }),
+            );
+        }
+        for _ in 0..2400 {
+            engine.frame(&state);
+        }
+        (
+            engine.midi_outputs()[1],
+            engine.cv_value(0),
+            engine.take_channel_peaks()[0],
+        )
+    };
+    OPERATIONS.set(0);
+    TRACK.set(true);
+    assert_eq!(observe(0, None), (4, Some(-80), 0.));
+    assert_eq!(observe(50, None), (4, Some(-10), 0.));
+    assert_eq!(observe(100, None), (13, Some(60), 0.));
+    assert_eq!(observe(100, Some(1)).2, 0.);
+    assert!(observe(100, Some(7)).2 > 0.);
+    observe(0, None);
+    assert_eq!(observe(0, None), (4, Some(-80), 0.));
+    TRACK.set(false);
+    assert_eq!(OPERATIONS.get(), 0);
+}
+
+#[test]
 fn live_plaits_attack_and_release_follow_the_key_while_the_clock_is_stopped() {
     use music::midi::Note;
     let mut state = Performance {
@@ -972,14 +1219,18 @@ fn written_scene_chain_switches_each_outgoing_cycle_before_audio_dispatch() {
         target.expression[i].velocity.0.fill(88);
         target.expression[i].locks.timbre.0[100] = 49;
     }
-    let slots = [
+    target.generator_mask |= 1;
+    target.channels[1].pattern_source = music::pattern::PatternSource::GeneratedPitch;
+    let mut slots = [
         None,
         Some(std::sync::Arc::new(ScenePatterns::capture(&target))),
         None,
         None,
     ];
     let mix = MixerScene::capture(&live);
-    let plan = ChainPlan::prepare(
+    let combined = music::scene::MixScope::Generators.union(music::scene::MixScope::Phrases);
+    let destination = MixerScene::capture_scoped(&target, combined);
+    let plan = ChainPlan::prepare_with_patterns(
         &[
             ChainStep::default(),
             ChainStep {
@@ -987,7 +1238,8 @@ fn written_scene_chain_switches_each_outgoing_cycle_before_audio_dispatch() {
                 ..Default::default()
             },
         ],
-        [Some(mix), Some(mix), None, None],
+        [Some(mix), Some(destination), None, None],
+        &mut slots,
     )
     .unwrap();
     let mut player = ChainPlayer::new(plan, live.seed);
@@ -1006,11 +1258,18 @@ fn written_scene_chain_switches_each_outgoing_cycle_before_audio_dispatch() {
                     assert!(switches[i].replace(pulse).is_none());
                 }
                 if pulse == due {
+                    expected.generator_mask |= target.generator_mask & (1 << i);
+                    expected.channels[i].pattern_source = target.channels[i].pattern_source;
                     expected.patterns[i] = target.patterns[i];
                     expected.expression[i] = target.expression[i];
                 }
             }
         }
+        assert_eq!(live.generator_mask, expected.generator_mask);
+        assert_eq!(
+            live.channels[1].pattern_source,
+            expected.channels[1].pattern_source
+        );
         let actual = engine.frame(&live);
         assert_eq!(actual, reference.frame(&expected));
         peak = peak.max(actual[0].abs()).max(actual[1].abs());
@@ -1020,4 +1279,168 @@ fn written_scene_chain_switches_each_outgoing_cycle_before_audio_dispatch() {
     assert_eq!(switches, [Some(480), Some(472)]);
     assert!(peak > 0.01);
     assert_eq!(live, expected);
+}
+
+#[test]
+fn reversing_a_scene_blend_switches_only_tracks_that_reached_the_other_phrase() {
+    use music::{
+        scene_patterns::{PhraseBlend, ScenePatterns},
+        sequencing::TrackRate,
+    };
+    let mut live = Performance {
+        channel_count: 2,
+        tempo: 180,
+        ..Default::default()
+    };
+    for (voice, length) in [2, 7].into_iter().enumerate() {
+        live.channels[voice].rate = TrackRate::Sixteenth;
+        live.channels[voice].mute = false;
+        live.channels[voice].sample_slot = 17;
+        live.offsets[voice] = 0;
+        live.patterns[voice] = Some([36 + voice as u8; 16].into());
+        live.lengths[voice] = length;
+    }
+    let original = live;
+    let mut target = live;
+    target.patterns[0] = Some([60; 16].into());
+    target.patterns[1] = Some([67; 16].into());
+    target.lengths[0] = 3;
+    let endpoints = [
+        ScenePatterns::capture(&live),
+        ScenePatterns::capture(&target),
+    ];
+    let bank = std::sync::Arc::new(engine::SampleBank::default());
+    bank.insert(17, engine::factory_samples::FactorySample::Kick.frames());
+    let mut reference = Engine::with_samples(live.seed, bank.clone());
+    let mut engine = Engine::with_samples(live.seed, bank);
+    let mut expected = live;
+    let mut blend = PhraseBlend::default();
+    let mut changes = [0; 2];
+    let mut peak = 0.0_f32;
+    OPERATIONS.set(0);
+    TRACK.set(true);
+    for _ in 0..38_000 {
+        if let Some(pulse) = engine.upcoming_pulse(&live) {
+            let at_target = (1..60).contains(&pulse);
+            // This edit to the long track must survive the round trip.
+            if pulse == 55 {
+                live.patterns[1].as_mut().unwrap().0[0] = 44;
+                expected.patterns[1] = live.patterns[1];
+            }
+            let mask = blend.advance(
+                at_target,
+                &endpoints[usize::from(at_target)],
+                pulse,
+                &mut live,
+            );
+            if mask & 1 != 0 {
+                changes[usize::from(at_target)] += 1;
+            }
+            assert_eq!(mask & 2, 0);
+            match pulse {
+                48 => {
+                    expected.patterns[0] = target.patterns[0];
+                    expected.lengths[0] = 3;
+                }
+                72 => {
+                    expected.patterns[0] = original.patterns[0];
+                    expected.lengths[0] = 2;
+                }
+                _ => {}
+            }
+            assert_eq!(live.patterns, expected.patterns, "phrase at pulse {pulse}");
+        }
+        let actual = engine.frame(&live);
+        assert_eq!(actual, reference.frame(&expected));
+        peak = peak.max(actual[0].abs()).max(actual[1].abs());
+    }
+    TRACK.set(false);
+    assert_eq!(OPERATIONS.get(), 0);
+    assert_eq!(changes, [1, 1]);
+    assert!(peak > 0.0);
+    assert_eq!(live, expected);
+}
+
+#[test]
+fn removing_a_voice_keeps_its_tail_and_reentry_waits_for_the_downbeat() {
+    removal_and_reentry(false);
+    removal_and_reentry(true);
+}
+
+fn removal_and_reentry(resize: bool) {
+    use music::scene::{MixScope, MixerScene};
+    let voice = usize::from(resize);
+    let mut live = Performance {
+        channel_count: 1 + voice as u8,
+        tempo: 180,
+        ..Default::default()
+    };
+    if resize {
+        live.channels[0].gain = 0;
+    }
+    live.patterns[voice] = Some([60; 16].into());
+    live.channels[voice].sample_slot = 17;
+    live.channels[voice].rate = music::sequencing::TrackRate::Sixteenth;
+    live.offsets[voice] = 0;
+    let original = live.patterns[voice];
+    let full = MixerScene::capture_scoped(&live, MixScope::Mutes);
+    let mut reduced = live;
+    if resize {
+        reduced.channel_count = 1;
+    } else {
+        reduced.removed_voices = 1;
+    }
+    let small = MixerScene::capture_scoped(&reduced, MixScope::Mutes);
+    let bank = std::sync::Arc::new(engine::SampleBank::default());
+    bank.insert(17, engine::factory_samples::FactorySample::Kick.frames());
+    let mut reference = Engine::with_samples(live.seed, bank.clone());
+    let mut engine = Engine::with_samples(live.seed, bank);
+    let mut expected = live;
+    let mut gap = false;
+    let mut tail = 0.0_f32;
+    let mut resumed = false;
+    let mut saved = None;
+    OPERATIONS.set(0);
+    TRACK.set(true);
+    for _ in 0..80_000 {
+        if let Some(pulse) = engine.upcoming_pulse(&live) {
+            if pulse == 1 {
+                small.recall(&mut live);
+                expected.patterns[voice] = Some([0; 16].into());
+                gap = true;
+            }
+            if pulse == 13 {
+                full.recall(&mut live);
+            }
+            if pulse == 20 {
+                saved = Some(engine.playback_checkpoint());
+            }
+            if gap && music::scene::RecallTime::Bar.due_pulse(&live, 0, pulse) {
+                expected.patterns[voice] = original;
+                gap = false;
+                resumed = true;
+            }
+        }
+        let frame = engine.frame(&live);
+        assert_eq!(frame, reference.frame(&expected));
+        if gap {
+            tail = tail.max(frame[0].abs());
+        }
+    }
+    TRACK.set(false);
+    assert_eq!(OPERATIONS.get(), 0);
+    assert!(resumed && tail > 0.01);
+    let saved = saved.unwrap();
+    assert_ne!(saved.removed_voices & (1 << voice), 0);
+    engine.resume_playback(&saved, live.restart).unwrap();
+    for _ in 0..80_000 {
+        let due = engine.recall_due(&live, music::scene::RecallTime::Bar, 0);
+        engine.frame(&live);
+        if due {
+            assert!(engine.frame_strikes().unwrap()[voice].is_some());
+            return;
+        }
+        assert!(engine.frame_strikes().is_none_or(|s| s[voice].is_none()));
+    }
+    panic!("resumed transport never reached a downbeat");
 }

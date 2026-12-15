@@ -44,12 +44,16 @@ struct Edit {
 #[derive(Serialize)]
 struct View {
     clock_route: music::note_routing::ClockRoute,
+    gpio_outputs: music::gpio::Outputs,
     cv_routes: Option<music::cv_routing::Routes>,
     note_routes: Option<music::note_routing::Routes>,
     input_mappings: Vec<music::control_input::InputMapping>,
     midi_mappings: Vec<music::midi::Mapping>,
     osc_mappings: Vec<music::osc::Mapping>,
-    receivers: [crate::input::ReceiverStatus; 3],
+    gpio_mappings: Vec<music::control_input::GpioMapping>,
+    gpio_transport: music::gpio::TransportInputs,
+    gpio_scenes: music::gpio::SceneInputs,
+    receivers: Vec<crate::input::ReceiverStatus>,
     queues: [QueueUsage; 5],
     audio: Option<crate::audio::StreamReport>,
     transport_position: Option<(u64, u8)>,
@@ -125,17 +129,21 @@ struct OutputMappingEdit<T> {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ClockEdit {
+struct RouteEdit<T> {
     project: String,
-    previous: music::note_routing::ClockRoute,
-    route: music::note_routing::ClockRoute,
+    previous: T,
+    route: T,
 }
 enum Command {
-    Clock(ClockEdit),
+    Clock(RouteEdit<music::note_routing::ClockRoute>),
+    GpioOutputs(RouteEdit<music::gpio::Outputs>),
+    GpioTransport(RouteEdit<music::gpio::TransportInputs>),
+    GpioScenes(RouteEdit<music::gpio::SceneInputs>),
     NoteMappings(OutputMappingEdit<music::note_routing::Routes>),
     CvMappings(Box<OutputMappingEdit<music::cv_routing::Routes>>),
     Mappings(MappingEdit<music::control_input::InputMapping>),
     OscMappings(MappingEdit<music::osc::Mapping>),
+    GpioMappings(MappingEdit<music::control_input::GpioMapping>),
     MidiMappings(MappingEdit<music::midi::Mapping>),
     Read,
     Scene(scenes::Edit),
@@ -156,13 +164,13 @@ struct Query {
 
 pub struct Editor(mpsc::Receiver<Query>, scenes::Cache);
 
-impl Editor {
-    pub fn poll(
+impl crate::ui::clients::QueuedClient for Editor {
+    fn poll(
         &mut self,
         controls: &mut Controls,
         params: &crate::audio::Parameters,
         audio: Option<&crate::audio::Stats>,
-        receivers: &[crate::input::ReceiverStatus; 3],
+        receivers: &[crate::input::ReceiverStatus],
     ) -> bool {
         let mut changed = false;
         for _ in 0..8 {
@@ -202,6 +210,44 @@ impl Editor {
                         let _ = q.result.send(Err(error));
                         continue;
                     }
+                    changed = true;
+                }
+                Command::GpioTransport(edit) => {
+                    if edit.project != controls.project_name
+                        || edit.previous != controls.gpio_transport
+                    {
+                        let _ = q.result.send(Err(StatusCode::CONFLICT));
+                        continue;
+                    }
+                    controls.gpio_transport = edit.route;
+                    changed = true;
+                }
+                Command::GpioScenes(edit) => {
+                    if edit.project != controls.project_name
+                        || edit.previous != controls.gpio_scenes
+                    {
+                        let _ = q.result.send(Err(StatusCode::CONFLICT));
+                        continue;
+                    }
+                    if !edit.route.valid() {
+                        let _ = q.result.send(Err(StatusCode::UNPROCESSABLE_ENTITY));
+                        continue;
+                    }
+                    controls.gpio_scenes = edit.route;
+                    changed = true;
+                }
+                Command::GpioOutputs(edit) => {
+                    if edit.project != controls.project_name
+                        || edit.previous != controls.sound.gpio_outputs
+                    {
+                        let _ = q.result.send(Err(StatusCode::CONFLICT));
+                        continue;
+                    }
+                    if !edit.route.valid() {
+                        let _ = q.result.send(Err(StatusCode::UNPROCESSABLE_ENTITY));
+                        continue;
+                    }
+                    controls.sound.gpio_outputs = edit.route;
                     changed = true;
                 }
                 Command::Clock(edit) => {
@@ -250,6 +296,19 @@ impl Editor {
                     controls.replace_input_mappings(edit.mappings);
                     changed = true;
                 }
+                Command::GpioMappings(edit) => {
+                    if let Err(error) = edit.validate(
+                        &controls.project_name,
+                        &controls.gpio_mappings,
+                        music::control_input::GpioMapping::valid,
+                    ) {
+                        let _ = q.result.send(Err(error));
+                        continue;
+                    }
+                    controls.gpio_mappings = edit.mappings;
+                    changed = true;
+                }
+
                 Command::OscMappings(edit) => {
                     if let Err(error) = edit.validate(
                         &controls.project_name,
@@ -310,7 +369,7 @@ impl Editor {
             let playing =
                 params.display_steps[q.channel].load(std::sync::atomic::Ordering::Relaxed);
             let _ = q.result.send(Ok(View {
-                receivers: receivers.clone(),
+                receivers: receivers.to_vec(),
                 queues: [
                     QueueUsage {
                         name: "Browser requests",
@@ -330,9 +389,13 @@ impl Editor {
                 input_mappings: controls.input_mappings.clone(),
                 midi_mappings: controls.midi_mappings.clone(),
                 osc_mappings: controls.osc_mappings.clone(),
+                gpio_mappings: controls.gpio_mappings.clone(),
+                gpio_transport: controls.gpio_transport,
+                gpio_scenes: controls.gpio_scenes,
                 cv_routes: controls.sound.cv_routes,
                 note_routes: controls.sound.note_routes,
                 clock_route: controls.sound.clock_route,
+                gpio_outputs: controls.sound.gpio_outputs,
                 chain: controls.scene_chain.clone(),
                 chain_run: controls.chain_id(),
                 chain_step: controls.playing_chain_step(),
@@ -418,10 +481,31 @@ async fn edit_step(
     query(server, channel, Command::Step(edit)).await
 }
 
+async fn edit_gpio_scenes(
+    State(server): State<Server>,
+    Path(channel): Path<usize>,
+    Json(edit): Json<RouteEdit<music::gpio::SceneInputs>>,
+) -> Result<Json<View>, StatusCode> {
+    query(server, channel, Command::GpioScenes(edit)).await
+}
+async fn edit_gpio_transport(
+    State(server): State<Server>,
+    Path(channel): Path<usize>,
+    Json(edit): Json<RouteEdit<music::gpio::TransportInputs>>,
+) -> Result<Json<View>, StatusCode> {
+    query(server, channel, Command::GpioTransport(edit)).await
+}
+async fn edit_gpio_outputs(
+    State(server): State<Server>,
+    Path(channel): Path<usize>,
+    Json(edit): Json<RouteEdit<music::gpio::Outputs>>,
+) -> Result<Json<View>, StatusCode> {
+    query(server, channel, Command::GpioOutputs(edit)).await
+}
 async fn edit_clock(
     State(server): State<Server>,
     Path(channel): Path<usize>,
-    Json(edit): Json<ClockEdit>,
+    Json(edit): Json<RouteEdit<music::note_routing::ClockRoute>>,
 ) -> Result<Json<View>, StatusCode> {
     query(server, channel, Command::Clock(edit)).await
 }
@@ -447,6 +531,13 @@ async fn edit_mappings(
     query(server, channel, Command::Mappings(edit)).await
 }
 
+async fn edit_gpio_mappings(
+    State(server): State<Server>,
+    Path(channel): Path<usize>,
+    Json(edit): Json<MappingEdit<music::control_input::GpioMapping>>,
+) -> Result<Json<View>, StatusCode> {
+    query(server, channel, Command::GpioMappings(edit)).await
+}
 async fn edit_osc_mappings(
     State(server): State<Server>,
     Path(channel): Path<usize>,
@@ -530,7 +621,13 @@ async fn local_only(State(authority): State<String>, req: Request<Body>, next: N
     response
 }
 
-pub fn configured() -> crate::Result<Option<Editor>> {
+pub(crate) const CLIENT: crate::ui::clients::InterfaceClient =
+    crate::ui::clients::InterfaceClient {
+        label: "Web editor",
+        attach: |_| Ok(configured()?.map(|editor| Box::new(editor) as crate::ui::clients::Poll)),
+    };
+
+fn configured() -> crate::Result<Option<Editor>> {
     let setting = match std::env::var("PULSE_GARDEN_WEB_LISTEN") {
         Ok(s) => s,
         Err(std::env::VarError::NotPresent) => {
@@ -605,7 +702,12 @@ pub fn configured() -> crate::Result<Option<Editor>> {
         .route(
             "/api/phrase-tools",
             get(|| async {
-                Json(music::transform::PhraseAdjustment::ALL.map(|tool| (tool, tool.label())))
+                Json(
+                    music::transform::PhraseAdjustment::REGISTRY
+                        .iter()
+                        .map(|entry| (entry.tool, entry.label))
+                        .collect::<Vec<_>>(),
+                )
             }),
         )
         .route("/api/channel/{channel}/range", post(edit_range))
@@ -648,6 +750,10 @@ pub fn configured() -> crate::Result<Option<Editor>> {
             post(edit_mappings).layer(DefaultBodyLimit::max(32768)),
         )
         .route(
+            "/api/channel/{channel}/gpio-mappings",
+            post(edit_gpio_mappings).layer(DefaultBodyLimit::max(32768)),
+        )
+        .route(
             "/api/channel/{channel}/osc-mappings",
             post(edit_osc_mappings).layer(DefaultBodyLimit::max(32768)),
         )
@@ -678,6 +784,15 @@ pub fn configured() -> crate::Result<Option<Editor>> {
             }),
         )
         .route("/api/channel/{channel}/cv-mappings", post(edit_cv_mappings))
+        .route("/api/channel/{channel}/gpio-scenes", post(edit_gpio_scenes))
+        .route(
+            "/api/channel/{channel}/gpio-transport",
+            post(edit_gpio_transport),
+        )
+        .route(
+            "/api/channel/{channel}/gpio-outputs",
+            post(edit_gpio_outputs),
+        )
         .route("/api/channel/{channel}/clock-route", post(edit_clock))
         .route(
             "/api/clock-resolutions",

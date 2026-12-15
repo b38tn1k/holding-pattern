@@ -167,6 +167,10 @@ impl Drop for Take {
     }
 }
 
+pub fn recordings_dir() -> io::Result<PathBuf> {
+    Ok(crate::storage::data_dir()?.join("recordings"))
+}
+
 pub fn available_mib(path: &Path) -> io::Result<u64> {
     let fs = rustix::fs::statvfs(path)?;
     Ok(fs.f_bavail.saturating_mul(fs.f_frsize) / 1048576)

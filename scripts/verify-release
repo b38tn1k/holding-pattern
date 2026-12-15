@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Check locally built Holding Pattern artifacts against the release checkout."""
+import argparse
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = "aarch64-unknown-linux-gnu"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def equal(source, shipped):
+    require(shipped.is_file() and digest(source) == digest(shipped),
+            f"Missing or mismatched {shipped}")
+
+
+def files(folder):
+    return {p.relative_to(folder) for p in folder.rglob("*") if p.is_file()}
+
+
+def compare_tree(source, shipped):
+    expected, actual = files(source), files(shipped)
+    require(expected == actual, f"{shipped}: missing {sorted(expected - actual)}, extra {sorted(actual - expected)}")
+    for path in expected:
+        equal(source / path, shipped / path)
+
+
+def check_vendor(src):
+    lock = tomllib.loads((src / "Cargo.lock").read_text())
+    vendor = src / "vendor"
+    packages = {f"{p['name']}-{p['version']}": p for p in lock["package"] if "source" in p}
+    require(set(packages) == {p.name for p in vendor.iterdir()}, "Vendor tree differs from Cargo.lock")
+    count = 0
+    for name, package in packages.items():
+        crate = vendor / name
+        checks = json.loads((crate / ".cargo-checksum.json").read_text())
+        require(checks["package"] == package.get("checksum"), f"Registry checksum mismatch for {name}")
+        for path, expected in checks["files"].items():
+            require(digest(crate / path) == expected, f"Vendor file mismatch: {name}/{path}")
+            count += 1
+    print(f"Verified {len(packages)} locked packages and {count} vendored file hashes")
+
+
+def check_crate_notices(src, doc, tmp):
+    env = dict(os.environ, CARGO_HOME=str(tmp / "cargo-home"), CARGO_NET_OFFLINE="true")
+    local = ROOT / ".local"
+    if (local / "cargo/bin/cargo").exists():
+        env.update(PATH=f"{local}/cargo/bin:{env['PATH']}", RUSTUP_HOME=str(local / "rustup"))
+
+    def cargo(*args):
+        return subprocess.check_output(["cargo", *args, "--locked", "--offline",
+                                        "--no-default-features", "--features", "flipper"],
+                                       cwd=src, env=env)
+
+    metadata = tmp / "metadata.json"
+    metadata.write_bytes(cargo("metadata", "--format-version", "1"))
+    tree = tmp / "runtime-tree"
+    tree.write_bytes(cargo("tree", "--target", TARGET, "--edges", "normal", "--prefix", "none"))
+    expected = tmp / "notices"
+    subprocess.run([sys.executable, ROOT / "scripts/bundle-notices.py", metadata, tree, expected], check=True)
+    compare_tree(expected, doc / "crates")
+    graph = cargo("tree", "--target", TARGET, "--edges", "normal,build", "--prefix", "none",
+                  "--format", "{p}|{l}")
+    inventory = subprocess.check_output([sys.executable, ROOT / "scripts/license-policy.py"],
+                                        input=b"\n".join(sorted(set(graph.splitlines()))), cwd=src)
+    require(inventory == (doc / "THIRD-PARTY-LICENSES.md").read_bytes(), "ARM64 license inventory mismatch")
+    print(f"Verified {sum(p.is_dir() for p in expected.iterdir())} runtime crate notice directories")
+
+
+def verify(out, tmp, built_binary):
+    image = out / "holding-pattern-aarch64.fap.AppImage"
+    source = out / "holding-pattern-source.tar.zst"
+    for path in (image, source):
+        fields = path.with_suffix(path.suffix + ".sha256").read_text().split()
+        require(fields == [digest(path), path.name], f"Invalid checksum for {path.name}")
+    subprocess.run(["tar", "-I", "zstd", "-xf", source, "-C", tmp], check=True)
+    src = tmp / "holding-pattern-source"
+    for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "upstream.lock", "LICENSE", "justfile"):
+        equal(ROOT / name, src / name)
+    for name in ("crates", "factory", "scripts"):
+        compare_tree(ROOT / name, src / name)
+
+    with image.open("rb") as stream:
+        header = stream.read(64)
+        require(header[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<H", header, 18)[0] == 183,
+                "Expected a little-endian ARM64 ELF runtime")
+        section_size, count = struct.unpack_from("<HH", header, 58)
+        offset = struct.unpack_from("<Q", header, 40)[0] + section_size * count
+        stream.seek(offset)
+        require(stream.read(4) == b"hsqs", "SquashFS payload missing")
+    app = tmp / "image"
+    subprocess.run(["unsquashfs", "-no-progress", "-o", str(offset), "-d", app, image],
+                   stdout=subprocess.DEVNULL, check=True)
+    doc = app / "usr/share/doc/holding-pattern"
+    equal(src / "LICENSE", doc / "HOLDING-PATTERN-COPYING")
+    equal(ROOT / "docs/Attribution.md", src / "docs/Attribution.md")
+    equal(src / "docs/Attribution.md", doc / "NOTICE.md")
+    for notice in (ROOT / "docs").glob("*-LICENSE.txt"):
+        equal(notice, src / "docs" / notice.name)
+        equal(notice, doc / notice.name)
+    revisions = dict(line.split() for line in (src / "upstream.lock").read_text().splitlines()
+                     if line.strip() and not line.startswith("#"))
+    for name, repo in (("flipctl", "flipperdevices/flipctl-slint"), ("link", "Ableton/link"),
+                       ("asio", "chriskohlhoff/asio"), ("type2-runtime", "AppImage/type2-runtime")):
+        stage = src / "packaging" / name
+        require((stage / "REVISION").read_text().strip() == revisions[repo], f"Wrong {repo} revision")
+        upstream = ROOT / ".local/upstream" / repo
+        if name in ("link", "asio"):
+            require(any((stage / "include").rglob("*.hpp")), f"Missing {repo} headers")
+            if upstream.is_dir():
+                compare_tree(upstream / "include", stage / "include")
+    flip = src / "packaging/flipctl"
+    equal(flip / "LICENSE", doc / "LICENSE")
+    compare_tree(flip / "LICENSES", doc / "LICENSES")
+    compare_tree(flip / "third_party/flipctl-fonts", doc / "fonts")
+    expected_payload = {"AppRun", "holding-pattern.desktop", "app.toml", "holding-pattern.png",
+                        ".DirIcon", "usr/bin/holding-pattern"}
+    payload = {p.as_posix() for p in files(app) if not p.is_relative_to("usr/share/doc")}
+    require(payload == expected_payload, f"Unexpected payload inventory change: {payload ^ expected_payload}")
+    executable = app / "usr/bin/holding-pattern"
+    with executable.open("rb") as stream:
+        header = stream.read(20)
+        require(header[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<H", header, 18)[0] == 183,
+                "Expected an ARM64 panel executable")
+    if built_binary is not None:
+        equal(built_binary, executable)
+    equal(ROOT / "packaging/app.toml", src / "packaging/app.toml")
+    equal(ROOT / "packaging/icon.png", src / "packaging/icon.png")
+    equal(src / "packaging/icon.png", app / "holding-pattern.png")
+    runtime_sources = ROOT / "packaging/runtime-sources.lock"
+    equal(runtime_sources, src / "packaging/runtime-sources.lock")
+    for row in runtime_sources.read_text().splitlines():
+        name, checksum, _ = row.split()
+        require(digest(src / "packaging/runtime-deps" / name) == checksum, f"Runtime source mismatch: {name}")
+    notices = ROOT / "packaging/crate-notices"
+    compare_tree(notices, src / "packaging/crate-notices")
+    with (notices / "sources.tsv").open() as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            require(digest(notices / row["file"]) == row["sha256"], f"Supplemental notice mismatch: {row['file']}")
+    check_vendor(src)
+    check_crate_notices(src, doc, tmp)
+    print("Verified release checksums, application sources, factory content, runtime sources, icon and notices")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, nargs="?", default=ROOT / "out")
+    parser.add_argument("--binary", type=Path, help="compare the shipped executable with this build")
+    args = parser.parse_args()
+    try:
+        with tempfile.TemporaryDirectory(prefix="holding-pattern-release-") as stage:
+            verify(args.directory.resolve(), Path(stage), args.binary)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

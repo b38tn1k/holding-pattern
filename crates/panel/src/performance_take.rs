@@ -79,6 +79,9 @@ pub enum Command {
         performance: Box<Performance>,
         inputs: Inputs,
     },
+    SceneClock {
+        timing: music::scene::SceneTransport,
+    },
     Scene {
         mix: Box<music::scene::MixerScene>,
     },
@@ -200,10 +203,17 @@ fn render_into(reader: &mut impl BufRead, file: &mut File) -> Result {
                 sample_import::prepare(&bank, &state)?;
                 engine.set_seed(state.seed);
             }
+            Command::SceneClock { timing } => {
+                if !timing.valid() {
+                    return Err("Invalid scene clock in take".into());
+                }
+                engine.set_scene_clock(state.restart, timing);
+            }
             Command::Scene { mix } => {
                 project.mixer_scenes[0] = Some(*mix);
                 project.validate()?;
                 mix.recall(&mut state);
+                sample_import::prepare(&bank, &state)?;
             }
             Command::Note {
                 channel,

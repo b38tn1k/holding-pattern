@@ -5,7 +5,7 @@ use std::{io, path::PathBuf};
 
 use music::pattern::InstrumentPhrase;
 
-const SLOTS: usize = 16;
+pub(super) const SLOTS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Library {
@@ -355,6 +355,10 @@ impl Browser {
         }
         match (offset, self.cursor) {
             (0, Some(i)) => ("Edit letter", format!("{} / 16", i + 1)),
+            (0, None) if self.confirm_replace => (
+                "Replace slot?",
+                format!("{} · {}", self.slot + 1, self.selected),
+            ),
             (0, None) => (
                 match self.library {
                     Library::Projects => "Project slot",
@@ -371,9 +375,10 @@ impl Browser {
         if self.morph.is_some() {
             return Ok(self.morph_button(code, controls));
         }
-        if code != 6 {
-            self.confirm_replace = false;
+        if self.confirm_replace && code == 6 {
+            return Ok("OK to replace · Back cancels".into());
         }
+        let replace = std::mem::take(&mut self.confirm_replace) && code == 11;
         if let Some(status) = name_editor::edit(&mut self.draft, &mut self.cursor, code) {
             return Ok(status.into());
         }
@@ -384,13 +389,12 @@ impl Browser {
                 self.refresh();
                 Ok("Choose Load or Save copy".into())
             }
-            6 => {
+            6 | 11 if code == 6 || replace => {
                 let name = self.draft.trim().to_owned();
                 if name.is_empty() {
                     return Ok("Enter a name".into());
                 }
                 let path = self.path()?;
-                let replace = std::mem::take(&mut self.confirm_replace);
                 let saved = match self.library {
                     Library::Projects => {
                         let mut project = project_file::snapshot(controls);
@@ -421,8 +425,9 @@ impl Browser {
                 };
                 match saved {
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        self.refresh();
                         self.confirm_replace = true;
-                        return Ok(format!("Save copy again to replace slot {}", self.slot + 1));
+                        return Ok("OK to replace · Back cancels".into());
                     }
                     result => result?,
                 }

@@ -1,4 +1,8 @@
 //! Immutable sample storage and preallocated one-shot voices.
+use crate::{
+    instruments::{InstrumentBlock, InstrumentEngine},
+    processors::StereoBlock,
+};
 use music::{Event, modulation::Channel};
 use std::sync::OnceLock;
 
@@ -117,6 +121,15 @@ impl Sampler {
             }
         }
     }
+    /// One-shots ring out. Loops and held keys enter their configured release.
+    pub fn release_sustained(&mut self) {
+        for voice in &mut self.voices {
+            if voice.live || voice.mode.looping() {
+                voice.envelope.released.get_or_insert(voice.envelope.age);
+            }
+        }
+    }
+
     pub fn choke(&mut self) {
         if self.allocation.pitches.iter().any(Option::is_some) {
             self.allocation = Default::default();
@@ -149,8 +162,14 @@ impl Sampler {
                 ..Self::default()
             };
         }
-        if !ch.dual_voice {
-            self.allocation.pitches[1] = None;
+        if !ch.dual_voice && self.allocation.pitches[1].is_some() {
+            let secondary = &mut self.voices[1];
+            if secondary.live || secondary.mode.looping() {
+                secondary
+                    .envelope
+                    .released
+                    .get_or_insert(secondary.envelope.age);
+            }
         }
         for (pitch, voice) in self.allocation.pitches.iter_mut().zip(&mut self.voices) {
             if pulse >= voice.end_pulse {
@@ -278,6 +297,36 @@ impl Sampler {
     }
 }
 
+impl InstrumentEngine for Sampler {
+    fn render(&mut self, audio: &mut StereoBlock, input: &InstrumentBlock<'_>) -> u8 {
+        Sampler::render(
+            self,
+            audio,
+            input.clip,
+            input.channel,
+            input.event,
+            (input.pulse, input.step_pulses),
+            (input.running, input.live_hit),
+        );
+        self.active_voices()
+    }
+    fn active_voices(&self) -> u8 {
+        Sampler::active_voices(self)
+    }
+    fn release_live(&mut self, key: Option<u8>) {
+        Sampler::release_live(self, key);
+    }
+    fn release_sustained(&mut self) {
+        Sampler::release_sustained(self);
+    }
+    fn choke(&mut self) {
+        Sampler::choke(self);
+    }
+    fn deactivate(&mut self) {
+        self.leave();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,6 +386,35 @@ mod tests {
     }
 
     #[test]
+    fn arrangement_removal_releases_a_loop_through_its_envelope() {
+        let mut ch = music::Performance::default().channels[0];
+        ch.sample_slot = 1;
+        ch.sample_region.mode = music::modulation::PlaybackMode::Loop;
+        ch.sample_envelope = [0, 0, 100, 5];
+        let clip = [[1.0; 2]; 24];
+        let hit = Event {
+            note: 60,
+            velocity: 127,
+            accent: 100,
+            ratchets: 1,
+            gate: 0,
+            duration: 0,
+            glide_ms: 0,
+            patch_locks: Default::default(),
+        };
+        let mut sampler = Sampler::default();
+        let mut onset = [[0.0; 2]; 256];
+        sampler.render(&mut onset, &clip, ch, Some(hit), (0.0, 24), (true, false));
+        sampler.release_sustained();
+        let mut tail = vec![[0.0; 2]; sampler.voices[0].envelope.release_frames() as usize + 2];
+        sampler.render(&mut tail, &clip, ch, None, (1.0, 24), (true, false));
+        assert!(tail[0][0] > 0.0);
+        assert!(tail[tail.len() / 2][0] > 0.0 && tail[tail.len() / 2][0] < tail[0][0]);
+        assert_eq!(tail.last(), Some(&[0.0; 2]));
+        assert_eq!(sampler.active_voices(), 0);
+    }
+
+    #[test]
     fn tiny_loops_wrap_large_pitch_steps_and_stop_at_gate_or_pause() {
         let mut ch = music::Performance::default().channels[0];
         ch.sample_slot = 1;
@@ -366,6 +444,81 @@ mod tests {
             sampler.render(&mut silent, &clip, ch, None, (pulse, 24), (running, false));
             assert_eq!(silent, [[0.0; 2]; 24]);
             sampler.render(&mut output, &clip, ch, Some(hit), (0.0, 24), (true, false));
+        }
+    }
+
+    #[test]
+    fn single_voice_recall_preserves_a_one_shot_and_releases_a_secondary_loop() {
+        use music::modulation::PlaybackMode;
+        for mode in [PlaybackMode::Forward, PlaybackMode::Loop] {
+            let mut state = music::Performance::default();
+            state.channels[0].sample_slot = 17;
+            state.channels[0].sample_region.mode = mode;
+            state.channels[0].sample_envelope = [0, 0, 100, 1];
+            let single =
+                music::scene::MixerScene::capture_scoped(&state, music::scene::MixScope::Synth);
+            state.channels[0].dual_voice = true;
+            let mut sampler = Sampler::default();
+            let clip = [[0.4, 0.4]; 1024];
+            let mut block = [[0.; 2]; 24];
+            for note in [60, 60] {
+                let event = Event {
+                    note,
+                    glide_ms: 0,
+                    velocity: 127,
+                    accent: 100,
+                    ratchets: 1,
+                    gate: 0,
+                    duration: 0,
+                    patch_locks: Default::default(),
+                };
+                sampler.render(
+                    &mut block,
+                    &clip,
+                    state.channels[0],
+                    Some(event),
+                    (0., 24),
+                    (true, false),
+                );
+            }
+            single.recall(&mut state);
+            for _ in 0..2 {
+                sampler.render(
+                    &mut block,
+                    &clip,
+                    state.channels[0],
+                    None,
+                    (0., 24),
+                    (true, false),
+                );
+            }
+            assert_eq!(sampler.active_voices(), 2);
+            assert_eq!(
+                sampler.voices[1].envelope.released.is_some(),
+                mode.looping()
+            );
+            for _ in 0..20 {
+                sampler.render(
+                    &mut block,
+                    &clip,
+                    state.channels[0],
+                    None,
+                    (0., 24),
+                    (true, false),
+                );
+            }
+            assert_eq!(sampler.active_voices(), if mode.looping() { 1 } else { 2 });
+            for _ in 0..24 {
+                sampler.render(
+                    &mut block,
+                    &clip,
+                    state.channels[0],
+                    None,
+                    (0., 24),
+                    (true, false),
+                );
+            }
+            assert_eq!(sampler.active_voices(), u8::from(mode.looping()));
         }
     }
 

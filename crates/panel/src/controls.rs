@@ -33,7 +33,13 @@ enum Row {
     PatternMorph,
     InstrumentRange,
     RoutedScene,
+    ReferenceScene,
+    ArrangementActions,
+    GeneratorActions,
+    VoiceActions,
     MusicalTake,
+    ExportTake,
+    ExportMaster,
 
     Assign(usize),
     Presets,
@@ -76,6 +82,14 @@ enum Row {
     SceneTiming,
     SceneBars,
     AudioBuffer,
+    AudioDiagnostics,
+    SaveProject,
+    ImportSound,
+    ExportSound,
+    ImportProject,
+    ExportProject,
+    #[cfg(feature = "link")]
+    LinkStartup,
     ImportFile,
     ImportNormalize,
     RenderTake,
@@ -89,6 +103,8 @@ use Row::{
     Assign, Capture, Factory, Macro, Param, Presets, Recall, Record, Restart, Seed, StepLevels, Tap,
 };
 use Row::{AudioBuffer, SceneBars, SceneTiming};
+
+const ARRANGEMENT_ACTIONS: [&str; 4] = ["Build", "Breakdown", "Fill", "Drop"];
 
 const ROWS: &[Row] = &[
     Param(Parameter::Tempo),
@@ -149,6 +165,8 @@ const ROWS: &[Row] = &[
     Row::GestureClock,
     Row::GestureFreeze,
     Row::MusicalTake,
+    Row::ExportTake,
+    Row::ExportMaster,
     Param(Parameter::OctaveLow),
     Param(Parameter::OctaveHigh),
     Param(Parameter::VoiceLeading),
@@ -224,7 +242,19 @@ const ROWS: &[Row] = &[
     Param(Parameter::MorphPosition),
     Param(Parameter::Output),
     Param(Parameter::MidiInputChannel),
+    Row::VoiceActions,
+    Row::GeneratorActions,
+    Row::ArrangementActions,
+    Row::ReferenceScene,
     Row::SamplePreview,
+    #[cfg(feature = "link")]
+    Row::LinkStartup,
+    Row::AudioDiagnostics,
+    Row::SaveProject,
+    Row::ImportSound,
+    Row::ExportSound,
+    Row::ImportProject,
+    Row::ExportProject,
     Presets,
     Capture,
     Recall,
@@ -301,6 +331,8 @@ pub struct QueuedScene {
     pub id: u64,
     pub timing: music::scene::RecallTime,
     pub boundaries: u8,
+    pub phrase_ack: Option<u8>,
+    pub mix_ack: bool,
     pub voice: usize,
     pub scene: MixerScene,
 }
@@ -319,6 +351,8 @@ impl QueuedScene {
             scene,
             timing,
             boundaries,
+            phrase_ack: None,
+            mix_ack: false,
             voice,
         }
     }
@@ -420,13 +454,22 @@ pub struct Controls {
     pub(crate) morph_audio: bool,
     pub(crate) render: crate::resample::Settings,
     pub(crate) import_files: Vec<std::path::PathBuf>,
+    pub(crate) sound_export_slot: usize,
     pub(crate) import_index: usize,
     pub(crate) import_normalize: bool,
     pub(crate) render_slot: usize,
     pub(crate) sample_slot: usize,
+    #[cfg(feature = "link")]
+    pub(crate) link_startup: bool,
     pub(crate) output_buffer: crate::audio::OutputBuffer,
     chord_slot: usize,
     pub(crate) scene_bars: u8,
+    pub(crate) reference_scene: Option<u8>,
+    pub(crate) arrangement_actions: [Option<u8>; 4],
+    arrangement_action: usize,
+    pub(crate) generator_targets: u8,
+    action_track: usize,
+    pub(crate) voice_targets: u8,
     pub(crate) scene_timing: music::scene::RecallTime,
     pub(crate) queued_scene: Option<QueuedScene>,
     pub sound: Performance,
@@ -467,10 +510,15 @@ pub struct Controls {
     pub(crate) scene_slot: usize,
     last_recalled_slot: Option<usize>,
     queued_slot: Option<usize>,
+    recall_phrases: Option<std::sync::Arc<music::scene_patterns::ScenePatterns>>,
+    phrase_request: Option<crate::audio::PhraseRequest>,
     fade_percent: Option<(u64, u8)>,
     scene_copy_to: Option<usize>,
     group_editor: Option<GroupEditor>,
     scene_blend: Option<SceneBlend>,
+    blend_bank: Option<crate::audio::BlendBank>,
+    blend_ack: u64,
+    pub(crate) blend_request: Option<crate::audio::BlendBank>,
     capture_scope: Option<music::scene::MixScope>,
     pub(crate) route_slot: usize,
     envelope_stage: usize,
@@ -481,6 +529,12 @@ pub struct Controls {
     ensemble: usize,
     pub(crate) midi_mappings: Vec<music::midi::Mapping>,
     pub(crate) osc_mappings: Vec<music::osc::Mapping>,
+    pub(crate) gpio_mappings: Vec<music::control_input::GpioMapping>,
+    pub(crate) gpio_transport: music::gpio::TransportInputs,
+    pub(crate) gpio_scenes: music::gpio::SceneInputs,
+    pub(crate) cv_ack: u64,
+    pub(crate) link_tempo_command: u64,
+    pub(crate) link_tempo: Option<u8>,
     pub(crate) input_mappings: Vec<music::control_input::InputMapping>,
     pub(crate) scene_chain: Vec<music::scene_chain::ChainStep>,
     pub(crate) scene_patterns: music::scene_patterns::PatternSlots,
@@ -539,10 +593,15 @@ impl Default for Controls {
             scene_slot: 0,
             last_recalled_slot: None,
             queued_slot: None,
+            recall_phrases: None,
+            phrase_request: None,
             fade_percent: None,
             scene_copy_to: None,
             group_editor: None,
             scene_blend: None,
+            blend_bank: None,
+            blend_ack: 0,
+            blend_request: None,
             capture_scope: None,
             route_slot: 0,
             envelope_stage: 0,
@@ -555,18 +614,33 @@ impl Default for Controls {
             scene_timing: Default::default(),
             render: Default::default(),
             import_files: Vec::new(),
+            sound_export_slot: 1,
             import_index: 0,
             import_normalize: false,
             render_slot: 0,
             sample_slot: 1,
+            #[cfg(feature = "link")]
+            link_startup: false,
             output_buffer: Default::default(),
             chord_slot: 0,
             scene_bars: music::scene::default_recall_bars(),
+            reference_scene: None,
+            arrangement_actions: [None; 4],
+            arrangement_action: 0,
+            generator_targets: 0,
+            action_track: 0,
+            voice_targets: 0,
             queued_scene: None,
             ensemble: 0,
+            cv_ack: 0,
+            link_tempo_command: 0,
+            link_tempo: None,
             input_mappings: Vec::new(),
             midi_mappings: Vec::new(),
             osc_mappings: Vec::new(),
+            gpio_mappings: Vec::new(),
+            gpio_transport: Default::default(),
+            gpio_scenes: Default::default(),
             scene_chain: Vec::new(),
             mixer_scenes: [None; 4],
             scene_patterns: Default::default(),
@@ -616,8 +690,19 @@ impl Controls {
         }
     }
 
+    fn clamp_ensemble_selection(&mut self) {
+        self.voice = self.voice.min(self.sound.active_channels() - 1);
+        if let Some(q) = &mut self.queued_scene {
+            q.voice = q.voice.min(self.sound.active_channels() - 1);
+        }
+        if self.sound.active_channels() <= 2 {
+            self.waiting_for_cycle = false;
+        }
+    }
+
     fn apply_scene(&mut self, scene: &MixerScene) {
         scene.recall(&mut self.sound);
+        self.clamp_ensemble_selection();
         self.sync_scene_macros(scene.scope);
     }
 
@@ -634,6 +719,11 @@ impl Controls {
 
     fn adjust_parameter(&mut self, id: Parameter, delta: i16) {
         let channel = self.voice;
+        if id == Parameter::Tempo
+            && let Some(bpm) = self.link_tempo.take()
+        {
+            self.sound.tempo = bpm;
+        }
         self.edit_parameter(id, channel, |s| id.adjust(s, channel, delta));
     }
 
@@ -649,6 +739,12 @@ impl Controls {
         );
         let before = grid.then(|| InstrumentState::capture(&self.sound, channel));
         edit(&mut self.sound);
+        if id == Parameter::Tempo {
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            static EDIT: AtomicU64 = AtomicU64::new(1);
+            self.link_tempo_command =
+                (EDIT.fetch_add(1, Relaxed) << 8) | u64::from(self.sound.tempo);
+        }
         if self.gesture_input == Some(id) && channel == self.voice {
             let value = id.value(&self.sound, channel);
             let percent = (100.0 * id.descriptor().normalize(value)).round() as u8;
@@ -702,7 +798,10 @@ impl Controls {
             cycles.clear();
         }
         self.waiting_for_cycle = false;
+        self.recall_phrases = None;
+        self.phrase_request = None;
         self.queued_scene = None;
+        self.stage_phrase_blend(project.routed_phrases);
         self.scene_blend = self.sound.routed_blend.map(|b| {
             self.scene_slot = usize::from(b.slot - 1);
             SceneBlend {
@@ -718,10 +817,19 @@ impl Controls {
         self.queued_slot = None;
         self.scene_timing = project.scene_timing;
         self.scene_bars = project.scene_bars;
+        self.reference_scene = project.reference_scene;
+        self.arrangement_actions = project.arrangement_actions;
+        self.arrangement_action = 0;
+        self.generator_targets = project.generator_targets;
+        self.action_track = 0;
+        self.voice_targets = project.voice_targets;
         self.chain_editor = Default::default();
         self.input_editor = Default::default();
         self.midi_mappings = project.midi_mappings;
         self.osc_mappings = project.osc_mappings;
+        self.gpio_mappings = project.gpio_mappings;
+        self.gpio_transport = project.gpio_transport;
+        self.gpio_scenes = project.gpio_scenes;
         self.input_mappings = project.input_mappings;
         self.scene_chain = project.scene_chain;
         self.mixer_scenes = project.mixer_scenes;
@@ -973,10 +1081,10 @@ impl Controls {
             0 => self.range_field = (self.range_field - 1).max(0),
             1 => self.range_field = (self.range_field + 1).min(2),
             2 | 3 if self.range_field == 2 => {
-                let choices = music::transform::PhraseAdjustment::ALL;
+                let choices = music::transform::PhraseAdjustment::REGISTRY;
                 let delta = if code == 2 { -1 } else { 1 };
                 let index = (self.adjustment as isize + delta).rem_euclid(choices.len() as isize);
-                self.adjustment = choices[index as usize];
+                self.adjustment = choices[index as usize].tool;
             }
             2 | 3 | 7 | 8 if self.range_field < 2 => {
                 let delta = match code {
@@ -1038,12 +1146,21 @@ impl Controls {
                 }
                 let range = self.phrase_start..=self.phrase_end;
                 if code < 2 {
-                    self.adjustment.adjust(
+                    if let Err(error) = self.adjustment.try_adjust(
                         &mut self.sound,
                         self.editor_voice,
                         range,
                         if code == 0 { 1 } else { -1 },
-                    );
+                    ) {
+                        use music::transform::TransformError;
+                        self.status = match error {
+                            TransformError::TooLong => "Exceeds 128 steps",
+                            TransformError::MissingPhrase => "Enter a phrase first",
+                            TransformError::InvalidRange => "Invalid step range",
+                        }
+                        .into();
+                        return;
+                    }
                 } else {
                     use music::transform::Transform;
                     let transform = match code {
@@ -1062,15 +1179,6 @@ impl Controls {
                             |lane| transform.apply(lane),
                         );
                     }
-                }
-                let new_length = self.sound.lengths[self.editor_voice];
-                if matches!(
-                    self.adjustment,
-                    PhraseAdjustment::DuplicateCut | PhraseAdjustment::Stretch
-                ) && code == 0
-                    && new_length == previous_length
-                {
-                    self.status = "Exceeds 128 steps".into();
                 }
                 self.history.record(before, &self.sound);
             }
@@ -1194,6 +1302,9 @@ impl Controls {
             Capture | Row::BassCapture | Row::InstrumentCapture => "OK: Capture",
             Recall if self.selected_fade() => "OK: Hold",
             Recall => "OK: Recall",
+            Row::ReferenceScene => "OK: Return",
+            Row::ArrangementActions => "OK: Assign",
+            Row::GeneratorActions | Row::VoiceActions => "OK: Select",
             Row::RoutedScene => "OK: Route",
             Factory => "OK: New",
             Row::InstrumentSteps
@@ -1248,6 +1359,13 @@ impl Controls {
             Row::RenderTake | Row::RenderEffects | Row::RenderNote | Row::RenderSlot => {
                 "OK: Render"
             }
+            Row::SaveProject => "OK: Save",
+            Row::ImportSound | Row::ImportProject => "OK: Import",
+            Row::ExportMaster | Row::ExportTake | Row::ExportSound | Row::ExportProject => {
+                "OK: Export"
+            }
+            AudioBuffer => "OK: Stats",
+            Row::AudioDiagnostics => "OK: Buffer",
             Row::SamplePreview => "OK: Preview",
             _ if self.live_overview() && self.sound.active_channels() < 3 => "OK: Edit",
             _ if self.view == View::Instrument => "OK: Steps",
@@ -1268,6 +1386,33 @@ impl Controls {
             && self.library.is_none()
             && self.presets.is_none()
             && matches!(ROWS[self.row], Row::BassCapture | Row::InstrumentCapture)
+    }
+
+    pub fn at_take_export(&self) -> bool {
+        ROWS[self.row] == Row::ExportTake && self.can_choose_view()
+    }
+
+    pub fn at_master_export(&self) -> bool {
+        ROWS[self.row] == Row::ExportMaster && self.can_choose_view()
+    }
+
+    pub fn at_sound_import(&self) -> bool {
+        ROWS[self.row] == Row::ImportSound && self.can_choose_view()
+    }
+    pub fn at_sound_export(&self) -> bool {
+        ROWS[self.row] == Row::ExportSound && self.can_choose_view()
+    }
+
+    pub fn at_project_import(&self) -> bool {
+        ROWS[self.row] == Row::ImportProject && self.can_choose_view()
+    }
+
+    pub fn at_project_save(&self) -> bool {
+        ROWS[self.row] == Row::SaveProject && self.can_choose_view()
+    }
+
+    pub fn at_project_export(&self) -> bool {
+        ROWS[self.row] == Row::ExportProject && self.can_choose_view()
     }
 
     pub fn at_import(&self) -> bool {
@@ -1307,7 +1452,7 @@ impl Controls {
     }
 
     pub fn observe_scene_fade(&mut self, id: u64, percent: u8, mix: MixerScene) -> bool {
-        if self.queued_scene.is_some_and(|q| q.id == id) {
+        if self.queued_scene.is_some_and(|q| q.id == id && !q.mix_ack) {
             self.apply_scene(&mix);
             self.fade_percent = Some((id, percent));
             return true;
@@ -1315,11 +1460,194 @@ impl Controls {
         false
     }
 
+    pub(crate) fn take_phrase_request(&mut self) -> Option<crate::audio::PhraseRequest> {
+        self.phrase_request.take()
+    }
+
+    fn stage_phrase_blend(&mut self, phrases: Option<music::scene_patterns::RoutedPhrases>) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        self.blend_ack = 0;
+        self.blend_bank = phrases.map(|p| crate::audio::BlendBank {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            target_mask: p.target_mask,
+            patterns: std::sync::Arc::new([Some(p.start), Some(p.target), None, None]),
+        });
+        self.blend_request = self.blend_bank.clone();
+    }
+
+    pub(crate) fn routed_phrases(&self) -> Option<music::scene_patterns::RoutedPhrases> {
+        self.sound.routed_blend?;
+        let bank = self.blend_bank.as_ref()?;
+        Some(music::scene_patterns::RoutedPhrases {
+            start: bank.patterns[0].clone()?,
+            target: bank.patterns[1].clone()?,
+            target_mask: bank.target_mask,
+        })
+    }
+
+    pub(crate) fn receive_blend_phrases(
+        &mut self,
+        id: u64,
+        progress: crate::audio::PatternProgress,
+    ) -> bool {
+        let Some(bank) = self.blend_bank.as_mut().filter(|b| b.id == id) else {
+            return false;
+        };
+        progress.apply_since(self.blend_ack, &bank.patterns, &mut self.sound);
+        for (i, &sequence) in progress.changed.iter().enumerate() {
+            if sequence > self.blend_ack {
+                bank.target_mask =
+                    (bank.target_mask & !(1 << i)) | ((progress.slots[i] as u8) << i);
+            }
+        }
+        self.blend_ack = progress.sequence;
+        true
+    }
+
+    pub(crate) fn receive_phrases(&mut self, id: u64, switched: u8) -> bool {
+        let Some(mut q) = self.queued_scene.filter(|q| q.id == id) else {
+            return false;
+        };
+        let (Some(ack), Some(phrases)) = (q.phrase_ack, self.recall_phrases.as_ref()) else {
+            return false;
+        };
+        for voice in 0..music::VOICES {
+            if switched & !ack & (1 << voice) != 0 {
+                phrases.apply_track(&mut self.sound, voice);
+            }
+        }
+        if !q.mix_ack {
+            self.apply_scene(&q.scene);
+        }
+        q.mix_ack = true;
+        q.phrase_ack = Some(switched);
+        self.queued_scene = Some(q);
+        if switched == u8::MAX {
+            self.queued_scene = None;
+            self.last_recalled_slot = self.queued_slot.take();
+            self.recall_phrases = None;
+            self.status = "Recalled scene and phrases".into();
+        }
+        true
+    }
+
+    pub(crate) fn at_arrangement_actions(&self) -> bool {
+        self.can_choose_view() && ROWS[self.row] == Row::ArrangementActions
+    }
+
+    pub(crate) fn at_generator_actions(&self) -> bool {
+        self.can_choose_view() && ROWS[self.row] == Row::GeneratorActions
+    }
+
+    pub(crate) fn generator_targets_frozen(&self) -> bool {
+        let mut targets = self.sound.channels[..self.sound.active_channels()]
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.generator_targets & (1 << i) != 0)
+            .peekable();
+        targets.peek().is_some() && targets.all(|(_, ch)| ch.freeze)
+    }
+
+    pub(crate) fn at_voice_actions(&self) -> bool {
+        self.can_choose_view() && ROWS[self.row] == Row::VoiceActions
+    }
+
+    fn track_action(&mut self, key: i32) {
+        let active = self.sound.active_channels();
+        let active_mask = u8::MAX >> (music::VOICES - active);
+        let voice_actions = ROWS[self.row] == Row::VoiceActions;
+        let selection = if voice_actions {
+            &mut self.voice_targets
+        } else {
+            &mut self.generator_targets
+        };
+        let targets = *selection & active_mask;
+        match key {
+            6 => *selection |= active_mask,
+            7 => *selection &= !active_mask,
+            11 => *selection ^= 1 << self.action_track.min(active - 1),
+            _ if targets == 0 => {
+                self.status = "Select a track first".into();
+                return;
+            }
+            8 if voice_actions => {
+                self.sound.removed_voices &= !targets;
+                self.status = if self.sound.running {
+                    "Enter on downbeat"
+                } else {
+                    "Voices ready"
+                }
+                .into();
+                return;
+            }
+            9 if voice_actions => {
+                self.sound.removed_voices |= targets;
+                self.status = "Voices removed".into();
+                return;
+            }
+            8 => {
+                let count = self.sound.regenerate_tracks(targets);
+                self.status = if count == 0 {
+                    if self.generator_targets_frozen() {
+                        "Release targets first"
+                    } else {
+                        "No variation available"
+                    }
+                    .into()
+                } else {
+                    format!("Regenerated {count}")
+                };
+                return;
+            }
+            9 => {
+                let frozen = self.sound.freeze_tracks(targets);
+                self.status = if frozen {
+                    "Targets frozen"
+                } else {
+                    "Targets released"
+                }
+                .into();
+                return;
+            }
+            _ => return,
+        }
+        self.status.clear();
+    }
+
+    pub(crate) fn perform_scene_action(&mut self, number: u8) {
+        let slot = usize::from(number - 1);
+        if self.mixer_scenes[slot].is_some() && self.chain_id() != 0 {
+            self.stop_chain();
+        }
+        self.recall_slot(slot, self.voice);
+    }
+
+    fn assigned_scene_label(&self, number: Option<u8>) -> String {
+        match number {
+            None => "Unassigned".into(),
+            Some(n) if self.mixer_scenes[usize::from(n - 1)].is_none() => {
+                format!("Mix {n} · Empty")
+            }
+            Some(n) => format!("Mix {n}"),
+        }
+    }
+
     pub(crate) fn recall_slot(&mut self, slot: usize, voice: usize) {
-        if let Some(scene) = self.mixer_scenes[slot] {
-            if self.scene_timing != music::scene::RecallTime::Immediate {
+        self.recall_slot_at(slot, voice, self.scene_timing);
+    }
+
+    fn recall_slot_at(&mut self, slot: usize, voice: usize, timing: music::scene::RecallTime) {
+        if let Some(mut scene) = self.mixer_scenes[slot] {
+            self.recall_phrases = self.scene_patterns[slot].clone();
+            if let Some(phrases) = &mut self.recall_phrases {
+                scene.schedule_with_phrases(phrases);
+            }
+            self.phrase_request = None;
+            if timing != music::scene::RecallTime::Immediate
+                || (self.sound.running && self.recall_phrases.is_some())
+            {
                 let boundaries = if matches!(
-                    self.scene_timing,
+                    timing,
                     music::scene::RecallTime::Bars | music::scene::RecallTime::Fade
                 ) {
                     self.scene_bars
@@ -1327,18 +1655,21 @@ impl Controls {
                     1
                 };
                 self.queued_slot = Some(slot);
-                self.queued_scene = Some(QueuedScene::new(
-                    scene,
-                    self.scene_timing,
-                    boundaries,
-                    voice,
-                ));
-                self.status = if self.scene_timing == music::scene::RecallTime::Pattern {
+                let mut q = QueuedScene::new(scene, timing, boundaries, voice);
+                if let Some(phrases) = &self.recall_phrases {
+                    q.phrase_ack = Some(0);
+                    self.phrase_request = Some(crate::audio::PhraseRequest {
+                        id: q.id,
+                        phrases: phrases.clone(),
+                    });
+                }
+                self.queued_scene = Some(q);
+                self.status = if timing == music::scene::RecallTime::Pattern {
                     format!("Mix {} · Voice {} end", slot + 1, voice + 1)
-                } else if self.scene_timing == music::scene::RecallTime::Bars {
+                } else if timing == music::scene::RecallTime::Bars {
                     format!("Mix {} · {} bars", slot + 1, self.scene_bars)
                 } else {
-                    format!("Mix {} · {}", slot + 1, self.scene_timing.name())
+                    format!("Mix {} · {}", slot + 1, timing.name())
                 };
             } else {
                 self.queued_scene = None;
@@ -1346,7 +1677,7 @@ impl Controls {
                 self.last_recalled_slot = Some(slot);
                 self.apply_scene(&scene);
                 if !self.sound.running
-                    && let Some(phrases) = &self.scene_patterns[slot]
+                    && let Some(phrases) = &self.recall_phrases
                 {
                     for voice in 0..music::VOICES {
                         phrases.apply_track(&mut self.sound, voice);
@@ -1386,6 +1717,22 @@ impl Controls {
         }
     }
 
+    pub(super) fn capture_scene(
+        &mut self,
+        slot: usize,
+        scope: music::scene::MixScope,
+        voice: usize,
+    ) {
+        let state = self
+            .sound
+            .with_macro_controls(&self.macros, self.assignments, voice);
+        self.mixer_scenes[slot] = Some(MixerScene::capture_scoped(&state, scope));
+        self.scene_patterns[slot] = scope
+            .includes(music::scene::MixScope::Phrases)
+            .then(|| music::scene_patterns::ScenePatterns::capture(&state).into());
+        self.status = format!("Captured scene {}", slot + 1);
+    }
+
     fn capture_mix_scope(&self) -> music::scene::MixScope {
         self.capture_scope
             .or_else(|| self.mixer_scenes[self.scene_slot].map(|s| s.scope))
@@ -1421,7 +1768,12 @@ impl Controls {
         }
     }
 
+    #[cfg(test)]
     pub fn button(&mut self, code: i32) {
+        self.handle_button(code, false);
+    }
+
+    pub fn handle_button(&mut self, code: i32, repeated: bool) {
         if self.input_editor.open {
             self.mapping_button(code);
             return;
@@ -1503,9 +1855,12 @@ impl Controls {
                     if let Some(routed) = self.sound.routed_blend.take() {
                         routed.apply(&mut self.sound, blend.amount, false, &mut blend.switches);
                         self.sound.scene_position = blend.amount;
+                        self.clamp_ensemble_selection();
                         self.sync_scene_macros(scope);
                     }
                     self.scene_blend = None;
+                    self.blend_bank = None;
+                    self.blend_request = None;
                     self.status = "Kept current mix".into();
                     return;
                 }
@@ -1525,6 +1880,7 @@ impl Controls {
                 .blend_from(&blend.start, at, &mut self.sound)
                 .map(|m| QueuedScene::new(m, music::scene::RecallTime::Bar, 1, self.voice));
             let scope = blend.target.scope;
+            self.clamp_ensemble_selection();
             self.sync_scene_macros(scope);
             self.status = if self.queued_scene.is_some() {
                 "Mutes on next bar"
@@ -1844,6 +2200,8 @@ impl Controls {
             {
                 self.scale_degree = Some(0);
             }
+            11 if ROWS[self.row] == AudioBuffer => self.go_to(Row::AudioDiagnostics),
+            11 if ROWS[self.row] == Row::AudioDiagnostics => self.go_to(AudioBuffer),
             11 if ROWS[self.row] == Param(Parameter::Length) => {
                 let length = self.sound.lengths[self.voice];
                 let next = if length >= 128 {
@@ -1969,7 +2327,7 @@ impl Controls {
             }
             11 if ROWS[self.row] == Tap => {
                 if let Some(bpm) = self.taps.tap(std::time::Instant::now()) {
-                    Parameter::Tempo.set(&mut self.sound, self.voice, bpm);
+                    self.set_parameter(Parameter::Tempo, self.voice, bpm);
                     self.status = format!("Tapped {} BPM", self.sound.tempo);
                 } else {
                     self.status = "Tap the next beat".into();
@@ -2056,9 +2414,21 @@ impl Controls {
                 if (code == 8 && ROWS[self.row] == Recall)
                     || (code == 11 && ROWS[self.row] == Row::RoutedScene) =>
             {
-                if let Some(target) = self.mixer_scenes[self.scene_slot] {
-                    let start = MixerScene::capture_scoped(&self.audio_state(), target.scope);
+                if let Some(mut target) = self.mixer_scenes[self.scene_slot] {
+                    let mut start = MixerScene::capture_scoped(&self.audio_state(), target.scope);
                     let routed = ROWS[self.row] == Row::RoutedScene;
+                    let mut phrases = self.scene_patterns[self.scene_slot].as_ref().map(|target| {
+                        music::scene_patterns::RoutedPhrases {
+                            start: music::scene_patterns::ScenePatterns::capture(&self.sound)
+                                .into(),
+                            target: target.clone(),
+                            target_mask: 0,
+                        }
+                    });
+                    if let Some(p) = &mut phrases {
+                        start.schedule_with_phrases(&mut p.start);
+                        target.schedule_with_phrases(&mut p.target);
+                    }
                     if routed {
                         self.sound.routed_blend = Some(music::scene::RoutedBlend {
                             start,
@@ -2066,6 +2436,7 @@ impl Controls {
                             slot: (self.scene_slot + 1) as u8,
                         });
                     }
+                    self.stage_phrase_blend(phrases);
                     self.scene_blend = Some(SceneBlend {
                         start,
                         switches: None,
@@ -2105,17 +2476,40 @@ impl Controls {
                 ));
             }
             11 if ROWS[self.row] == Capture => {
-                let scene =
-                    MixerScene::capture_scoped(&self.audio_state(), self.capture_mix_scope());
-                self.mixer_scenes[self.scene_slot] = Some(scene);
-                self.scene_patterns[self.scene_slot] = None;
+                self.capture_scene(self.scene_slot, self.capture_mix_scope(), self.voice);
                 self.capture_scope = None;
-                self.status = format!("Captured mix {}", self.scene_slot + 1);
             }
             11 if ROWS[self.row] == Recall && self.selected_fade() => {
                 self.queued_scene = None;
                 self.queued_slot = None;
                 self.status = "Held current mix".into();
+            }
+            6..=9 | 11 if matches!(ROWS[self.row], Row::GeneratorActions | Row::VoiceActions) => {
+                self.track_action(code)
+            }
+            6..=9 if ROWS[self.row] == Row::ArrangementActions => {
+                self.arrangement_action = (code - 6) as usize;
+                if let Some(number) = self.arrangement_actions[self.arrangement_action] {
+                    self.perform_scene_action(number);
+                } else {
+                    self.status = format!(
+                        "{} · OK to assign",
+                        ARRANGEMENT_ACTIONS[self.arrangement_action]
+                    );
+                }
+            }
+            11 if ROWS[self.row] == Row::ArrangementActions => {
+                let slot = &mut self.arrangement_actions[self.arrangement_action];
+                let number = (slot.unwrap_or(0) + 1) % (self.mixer_scenes.len() as u8 + 1);
+                *slot = (number != 0).then_some(number);
+                self.status.clear();
+            }
+            11 if ROWS[self.row] == Row::ReferenceScene => {
+                if let Some(number) = self.reference_scene {
+                    self.perform_scene_action(number);
+                } else {
+                    self.status = "Select a mix with Left/Right".into();
+                }
             }
             11 if ROWS[self.row] == Recall => {
                 self.recall_slot(self.scene_slot, self.voice);
@@ -2126,6 +2520,8 @@ impl Controls {
                     Ok(mut project) => {
                         project.performance.restart = self.sound.restart.wrapping_add(1);
                         *self = Self {
+                            #[cfg(feature = "link")]
+                            link_startup: self.link_startup,
                             output_buffer: self.output_buffer,
                             ..Self::default()
                         };
@@ -2181,8 +2577,22 @@ impl Controls {
             11 => self.open_editor(),
             0 => self.go_to(self.relative_row(-1)),
             1 => self.go_to(self.relative_row(1)),
-            2 => self.adjust(-1),
-            3 => self.adjust(1),
+            2 | 3 => {
+                let direction = if code == 2 { -1 } else { 1 };
+                let numeric = match ROWS[self.row] {
+                    Param(id) => id.descriptor().kind == music::parameters::ValueType::Integer,
+                    Macro(i) => {
+                        self.macros[i].as_ref().is_some_and(|m| m.enabled)
+                            || self.assignments[i].descriptor().kind
+                                == music::parameters::ValueType::Integer
+                    }
+                    Row::RouteDepth | Row::RouteOffset | Row::RouteMinimum | Row::RouteMaximum => {
+                        true
+                    }
+                    _ => false,
+                };
+                self.adjust(direction * if repeated && numeric { 10 } else { 1 });
+            }
             4 if self.view != View::All => self.open_views(),
             4 => self.row = 0,
             5 => self.sound.running = !self.sound.running,
@@ -2291,13 +2701,7 @@ impl Controls {
             Row::ChannelCount => {
                 self.sound.channel_count =
                     (i16::from(self.sound.channel_count) + delta).clamp(1, VOICES as i16) as u8;
-                self.voice = self.voice.min(self.sound.active_channels() - 1);
-                if let Some(q) = &mut self.queued_scene {
-                    q.voice = q.voice.min(self.sound.active_channels() - 1);
-                }
-                if self.sound.active_channels() <= 2 {
-                    self.waiting_for_cycle = false;
-                }
+                self.clamp_ensemble_selection();
             }
             Row::MapName | Row::InstrumentName => {}
             Row::MapBank => {
@@ -2355,6 +2759,24 @@ impl Controls {
                     .expect("validated macro target");
                 *slot = choices[(current as i16 + delta).rem_euclid(choices.len() as i16) as usize];
             }
+            Row::GeneratorActions | Row::VoiceActions => {
+                let active = self.sound.active_channels();
+                self.action_track = (self.action_track.min(active - 1) as i16 + delta)
+                    .rem_euclid(active as i16) as usize;
+                self.status.clear();
+            }
+            Row::ArrangementActions => {
+                self.arrangement_action = (self.arrangement_action as i16 + delta)
+                    .rem_euclid(ARRANGEMENT_ACTIONS.len() as i16)
+                    as usize;
+                self.status.clear();
+            }
+            Row::ReferenceScene => {
+                let number = (i16::from(self.reference_scene.unwrap_or(0)) + delta)
+                    .rem_euclid(1 + self.mixer_scenes.len() as i16)
+                    as u8;
+                self.reference_scene = (number != 0).then_some(number);
+            }
             Capture | Recall | Row::RoutedScene => {
                 self.capture_scope = None;
                 self.scene_slot = (self.scene_slot as i16 + delta)
@@ -2369,7 +2791,17 @@ impl Controls {
             StepLevels | Row::InstrumentSteps => {
                 self.step_field = cycle(&StepField::ALL, self.step_field, delta);
             }
-            Row::ImportFile => {
+            Row::ExportSound => {
+                self.sound_export_slot = 1
+                    + (self.sound_export_slot as i16 - 1 + delta)
+                        .rem_euclid(crate::storage::USER_SLOTS as i16)
+                        as usize;
+            }
+            Row::ExportMaster
+            | Row::ExportTake
+            | Row::ImportSound
+            | Row::ImportProject
+            | Row::ImportFile => {
                 let len = self.import_files.len().max(1) as isize;
                 self.import_index =
                     (self.import_index as isize + delta as isize).rem_euclid(len) as usize;
@@ -2393,6 +2825,24 @@ impl Controls {
                         as i16,
                 ) as usize
                     + 1
+            }
+            #[cfg(feature = "link")]
+            Row::LinkStartup => {
+                let enabled = delta > 0;
+                match crate::link::save_preference(enabled) {
+                    Ok(()) => {
+                        self.link_startup = enabled;
+                        self.status = if std::env::var_os(crate::link::VARIABLE).is_some() {
+                            "Launch override active"
+                        } else {
+                            "Applies on next launch"
+                        }
+                        .into();
+                    }
+                    Err(e) => {
+                        self.status = e.to_string();
+                    }
+                }
             }
             AudioBuffer => {
                 let choice = self.output_buffer.adjusted(delta);
@@ -2445,6 +2895,9 @@ impl Controls {
             | Record
             | Row::MusicalTake
             | Row::Meters
+            | Row::AudioDiagnostics
+            | Row::ExportProject
+            | Row::SaveProject
             | Row::PhraseRange
             | Row::MidiMappings
             | Row::OscMappings
@@ -2761,7 +3214,74 @@ impl Controls {
                 ),
             };
         }
-        if ROWS[self.row] == Recall {
+        if matches!(ROWS[self.row], Row::GeneratorActions | Row::VoiceActions) {
+            let active = self.sound.active_channels();
+            let track = self.action_track.min(active - 1);
+            if offset == 1 {
+                let targets = if ROWS[self.row] == Row::VoiceActions {
+                    self.voice_targets
+                } else {
+                    self.generator_targets
+                };
+                let selected = (0..active)
+                    .filter(|i| targets & (1 << i) != 0)
+                    .map(|i| (i + 1).to_string())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                return (
+                    "Targets",
+                    if selected.is_empty() {
+                        "None".into()
+                    } else {
+                        selected
+                    },
+                );
+            }
+            if offset == 2 && ROWS[self.row] == Row::VoiceActions {
+                let out = self.sound.removed_voices & (1 << track) != 0;
+                return (
+                    "Voice",
+                    if out {
+                        "Removed"
+                    } else if self
+                        .playback
+                        .as_ref()
+                        .is_some_and(|(_, p)| p.removed_voices & (1 << track) != 0)
+                    {
+                        "Next bar"
+                    } else {
+                        "In arrangement"
+                    }
+                    .into(),
+                );
+            }
+            if offset == 2 {
+                return (
+                    "Generator",
+                    if self.sound.channels[track].freeze {
+                        "Frozen"
+                    } else {
+                        "Free"
+                    }
+                    .into(),
+                );
+            }
+        }
+        if ROWS[self.row] == Row::ArrangementActions {
+            match offset {
+                1 => {
+                    return (
+                        "Destination",
+                        self.assigned_scene_label(
+                            self.arrangement_actions[self.arrangement_action],
+                        ),
+                    );
+                }
+                2 => return ("Queued", self.queued_label().unwrap_or_else(|| "—".into())),
+                _ => {}
+            }
+        }
+        if matches!(ROWS[self.row], Recall | Row::ReferenceScene) {
             if offset == 1 {
                 return (
                     "Last recall",
@@ -3071,6 +3591,25 @@ impl Controls {
                 ["Assign A", "Assign B"][i],
                 self.assignments[i].descriptor().name.into(),
             ),
+            Row::ReferenceScene => (
+                "Reference scene",
+                self.assigned_scene_label(self.reference_scene),
+            ),
+            row @ (Row::GeneratorActions | Row::VoiceActions) => {
+                let track = self.action_track.min(self.sound.active_channels() - 1);
+                (
+                    if row == Row::VoiceActions {
+                        "Voice actions"
+                    } else {
+                        "Generator actions"
+                    },
+                    format!("{} {}", track + 1, self.channel_names[track]),
+                )
+            }
+            Row::ArrangementActions => (
+                "Arrange",
+                ARRANGEMENT_ACTIONS[self.arrangement_action].into(),
+            ),
             action @ (Capture | Recall) => (
                 if action == Capture {
                     "Capture mix"
@@ -3090,6 +3629,17 @@ impl Controls {
                 ),
             ),
             Row::Meters => ("Mixer peaks", "Live".into()),
+            #[cfg(feature = "link")]
+            Row::LinkStartup => (
+                "Ableton Link",
+                if self.link_startup {
+                    "On at launch"
+                } else {
+                    "Off at launch"
+                }
+                .into(),
+            ),
+            Row::AudioDiagnostics => ("Audio health", "Live".into()),
             AudioBuffer => ("Audio buffer", self.output_buffer.label().into()),
             Row::ProgressionLength => (
                 "Progression",
@@ -3126,13 +3676,49 @@ impl Controls {
             ),
             SceneBars => ("Recall bars", self.scene_bars.to_string()),
             SceneTiming => ("Recall timing", self.scene_timing.name().into()),
-            Row::ImportFile => (
-                "Import WAV",
+            Row::SaveProject => ("Save project", self.project_name.clone()),
+            Row::ExportProject => ("Export project", "To Files".into()),
+            row @ (Row::ExportTake | Row::ExportMaster) => {
+                let (label, prefix, empty) = if row == Row::ExportMaster {
+                    ("Master to Files", "master-", "No finished masters")
+                } else {
+                    ("Take to WAV", "performance-", "No finished takes")
+                };
+                let name = self
+                    .import_files
+                    .get(self.import_index)
+                    .and_then(|path| path.file_stem())
+                    .map(|stem| {
+                        let stem = stem.to_string_lossy();
+                        stem.strip_prefix(prefix).unwrap_or(&stem).to_owned()
+                    })
+                    .unwrap_or_else(|| empty.into());
+                (label, name)
+            }
+            Row::ExportSound => (
+                "Export sound",
+                format!("User slot {:02}", self.sound_export_slot),
+            ),
+            row @ (Row::ImportFile | Row::ImportProject | Row::ImportSound) => (
+                if row == Row::ImportFile {
+                    "Import WAV"
+                } else if row == Row::ImportSound {
+                    "Import sound"
+                } else {
+                    "Import project"
+                },
                 self.import_files
                     .get(self.import_index)
                     .and_then(|p| p.file_name())
                     .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "No WAV files".into()),
+                    .unwrap_or_else(|| {
+                        if row == Row::ImportFile {
+                            "No WAV files"
+                        } else {
+                            "No bundles"
+                        }
+                        .into()
+                    }),
             ),
             Row::ImportNormalize => (
                 "Normalize WAV",
@@ -3230,6 +3816,36 @@ pub(crate) fn midi_note_name(note: i32) -> String {
 mod tests {
     use super::*;
     use music::{Assignment, Target};
+
+    #[test]
+    fn reference_return_only_interrupts_a_chain_for_a_stored_slot() {
+        let mut c = Controls {
+            scene_slot: 3,
+            ..Default::default()
+        };
+        c.mixer_scenes[0] = Some(MixerScene::capture(&c.sound));
+        c.scene_chain.push(Default::default());
+        c.start_chain(true).unwrap();
+        let run = c.chain_id();
+        c.go_to(Row::ReferenceScene);
+        c.button(11);
+        assert_eq!(c.chain_id(), run);
+        c.button(2); // Wrap from Unassigned to empty mix 4.
+        c.button(11);
+        assert_eq!(c.chain_id(), run);
+        c.button(3);
+        c.button(3);
+        c.scene_timing = music::scene::RecallTime::Bar;
+        c.button(11);
+        assert_eq!(c.chain_id(), 0);
+        assert_eq!(c.queued_slot, Some(0));
+        assert_eq!(
+            c.queued_scene.unwrap().timing,
+            music::scene::RecallTime::Bar
+        );
+        assert_eq!(c.scene_slot, 3);
+        assert!(c.sound.running);
+    }
 
     #[test]
     fn parameter_edits_record_normalized_values_and_overdub_only_touched_steps() {
@@ -3409,6 +4025,25 @@ mod tests {
     }
 
     #[test]
+    fn repeated_directions_accelerate_numeric_rows_and_preserve_choice_steps() {
+        let mut c = Controls::default();
+        c.go_to(Param(Parameter::Gain));
+        c.set_parameter(Parameter::Gain, 0, 50);
+        c.button(3);
+        c.handle_button(3, true);
+        assert_eq!(c.sound.channels[0].gain, 61);
+        c.handle_button(2, true);
+        assert_eq!(c.sound.channels[0].gain, 51);
+        c.set_parameter(Parameter::Gain, 0, 99);
+        c.handle_button(3, true);
+        assert_eq!(c.sound.channels[0].gain, 100);
+        c.go_to(Param(Parameter::Model));
+        c.set_parameter(Parameter::Model, 0, 0);
+        c.handle_button(3, true);
+        assert_eq!(c.sound.channels[0].engine, 1);
+    }
+
+    #[test]
     fn loading_a_hybrid_phrase_preserves_the_ensemble_and_undo_reference() {
         use music::pattern::{InstrumentPhrase, PatternSource};
         let mut controls = Controls::default();
@@ -3482,6 +4117,10 @@ mod tests {
             assert_eq!(c.capture_mix_scope(), wanted);
             c.button(11);
             assert_eq!(c.mixer_scenes[c.scene_slot].unwrap().scope, wanted);
+            assert_eq!(
+                c.scene_patterns[c.scene_slot].is_some(),
+                wanted.includes(MixScope::Phrases)
+            );
         }
         let saved = c.mixer_scenes;
         c.button(9);
@@ -3490,12 +4129,85 @@ mod tests {
         c.button(11);
         assert!(c.group_editor.is_some());
         c.button(7);
-        assert_eq!(c.field(2).1, "9 / 9");
+        assert_eq!(c.field(2).1, "12 / 12");
         c.button(4);
         assert!(c.group_editor.is_none());
         assert_eq!(c.mixer_scenes, saved);
         assert_eq!(c.capture_mix_scope(), saved[c.scene_slot].unwrap().scope);
         assert_eq!(c.sound, sound);
+    }
+
+    #[test]
+    fn resizing_by_scene_keeps_the_selected_instrument_in_the_ensemble() {
+        use music::scene::{MixScope, RecallTime};
+        let mut c = Controls::default();
+        c.sound.channel_count = 2;
+        c.capture_scene(0, MixScope::Mutes, 0);
+        c.sound.channel_count = 6;
+        c.voice = 5;
+        c.waiting_for_cycle = true;
+        c.sound.channels[5].gain = 32;
+        c.recall_slot_at(0, 5, RecallTime::Immediate);
+        assert_eq!(c.sound.active_channels(), 2);
+        assert_eq!(c.voice, 1);
+        assert!(!c.waiting_for_cycle);
+        assert_eq!(c.sound.channels[5].gain, 32);
+    }
+
+    #[test]
+    fn all_scene_groups_restore_registered_sound_parameters() {
+        use music::scene::{MixScope, RecallTime};
+        let scope = MixScope::GROUPS
+            .into_iter()
+            .reduce(MixScope::union)
+            .unwrap();
+        let mut c = Controls::default();
+        let original = c.sound;
+        let voice = 3;
+        for parameter in Parameter::ALL {
+            // Playback and the A/B controller remain under the performer's control.
+            if matches!(parameter, Parameter::Running | Parameter::ScenePosition) {
+                continue;
+            }
+            c.sound = original;
+            let before = parameter.value(&c.sound, voice);
+            let limits = parameter.descriptor();
+            let edit = if before == limits.max {
+                limits.min
+            } else {
+                limits.max
+            };
+            parameter.set(&mut c.sound, voice, edit);
+            let captured = parameter.value(&c.sound, voice);
+            assert_ne!(before, captured, "{parameter:?} fixture");
+            c.capture_scene(0, scope, voice);
+            c.sound = original;
+            c.sound.running = false;
+            c.recall_slot_at(0, voice, RecallTime::Immediate);
+            assert_eq!(parameter.value(&c.sound, voice), captured, "{parameter:?}");
+            assert!(!c.sound.running);
+        }
+    }
+
+    #[test]
+    fn chain_recall_keeps_the_timing_preference_and_applies_prepared_generators() {
+        use music::scene::{MixScope, RecallTime};
+        let mut c = Controls::default();
+        c.sound.channels[1].rotation = 9;
+        c.capture_scene(0, MixScope::Generators.union(MixScope::Phrases), 0);
+        c.sound.channels[1].rotation = 3;
+        c.scene_timing = RecallTime::Fade;
+        c.scene_chain = vec![Default::default()];
+        c.start_chain(true).unwrap();
+        c.chain_button(8);
+        assert_eq!(c.chain_id(), 0);
+        assert_eq!(c.queued_scene.unwrap().timing, RecallTime::Immediate);
+        assert_eq!(c.scene_timing, RecallTime::Fade);
+        assert_eq!(c.sound.channels[1].rotation, 3);
+        c.sound.running = false;
+        c.chain_button(8);
+        assert!(c.queued_scene.is_none());
+        assert_eq!(c.sound.channels[1].rotation, 9);
     }
 
     #[test]

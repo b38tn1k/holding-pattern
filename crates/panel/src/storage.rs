@@ -107,7 +107,11 @@ pub fn write_json(path: &Path, value: &impl serde::Serialize) -> io::Result<()> 
     publish_json(path, value, true)
 }
 
-fn publish_json(path: &Path, value: &impl serde::Serialize, replace: bool) -> io::Result<()> {
+pub(crate) fn publish_json(
+    path: &Path,
+    value: &impl serde::Serialize,
+    replace: bool,
+) -> io::Result<()> {
     publish_file(path, replace, |file| {
         file.write_all(&serde_json::to_vec_pretty(value)?)?;
         Ok(())
@@ -160,7 +164,12 @@ pub fn read_project(path: &Path) -> io::Result<Project> {
 }
 
 pub fn decode_project(bytes: &[u8]) -> io::Result<Project> {
-    let mut document: serde_json::Value = serde_json::from_slice(bytes)?;
+    let mut document: serde_json::Value = serde_json::from_slice(bytes).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Invalid project JSON: {error}"),
+        )
+    })?;
     let version = document
         .get("version")
         .and_then(serde_json::Value::as_u64)
@@ -174,7 +183,7 @@ pub fn decode_project(bytes: &[u8]) -> io::Result<Project> {
     if !(1..=u64::from(current)).contains(&version) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("Project v{version} unsupported (use v1–{current})"),
+            format!("Use v1–{current} project (got v{version})"),
         ));
     }
     if version == 1 {
@@ -252,8 +261,15 @@ pub fn decode_project(bytes: &[u8]) -> io::Result<Project> {
         }
         document["version"] = music::project::PROJECT_VERSION.into();
     }
-    let project: Project = serde_json::from_value(document)?;
+    let mut project: Project = serde_json::from_value(document)?;
     project.validate()?;
+    if let (Some(blend), Some(phrases)) = (
+        &mut project.performance.routed_blend,
+        &mut project.routed_phrases,
+    ) {
+        blend.start.schedule_with_phrases(&mut phrases.start);
+        blend.target.schedule_with_phrases(&mut phrases.target);
+    }
     Ok(project)
 }
 

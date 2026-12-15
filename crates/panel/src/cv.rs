@@ -1,7 +1,12 @@
 //! A software CV/gate adapter. Each datagram is one complete input sample.
 use crate::controls::Controls;
+use crate::cv_playback::{Level, OUTSTANDING};
 use music::control_input::InputValue;
-use std::net::{SocketAddr, UdpSocket};
+use std::{
+    net::{SocketAddr, UdpSocket},
+    ops::ControlFlow::Continue,
+    sync::{Arc, atomic::Ordering::SeqCst},
+};
 
 pub fn send(address: SocketAddr, input: u8, value: &str, gate: bool) -> crate::Result {
     if !(1..=8).contains(&input) {
@@ -34,7 +39,7 @@ pub fn send(address: SocketAddr, input: u8, value: &str, gate: bool) -> crate::R
 }
 
 /// Compact manual levels and frame-stamped levels from another simulated adapter.
-fn decode(bytes: &[u8]) -> Option<(u8, InputValue, Option<u64>)> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<(u8, InputValue, Option<u64>)> {
     let port = *bytes.get(1)?;
     if !(1..=8).contains(&port) {
         return None;
@@ -58,29 +63,75 @@ fn decode(bytes: &[u8]) -> Option<(u8, InputValue, Option<u64>)> {
     Some((port, level, frame))
 }
 
-pub fn poll(
+pub const INPUT: crate::input::InputProvider = crate::input::InputProvider {
+    id: "cv_gate",
+    label: "Simulated CV/gate",
+    kind: crate::input::InputKind::Datagram,
+    open: |_, playback, status| {
+        let mut outstanding = 0;
+        crate::input::open_datagram(
+            &INPUT,
+            "PULSE_GARDEN_CV_LISTEN",
+            "cv-listen.txt",
+            status,
+            move |socket, controls, parameters, report| {
+                poll(
+                    socket,
+                    controls,
+                    parameters,
+                    report,
+                    playback,
+                    &mut outstanding,
+                )
+            },
+        )
+    },
+};
+
+fn poll(
     socket: &UdpSocket,
     controls: &mut Controls,
     parameters: &crate::audio::Parameters,
     status: &mut crate::input::ReceiverStatus,
+    playback: bool,
+    outstanding: &mut usize,
 ) -> bool {
+    let exchange = &parameters.cv_input;
+    let mut changed = false;
+    while let Ok((serial, level)) = exchange.applied.pop() {
+        level.panel(controls);
+        controls.cv_ack = serial;
+        changed = true;
+    }
+    while exchange.retired.pop().is_ok() {
+        *outstanding -= 1;
+    }
     let mut newest = None;
-    let changed = crate::input::receive::<19>(socket, status, |bytes| {
+    let mut dropped = exchange.dropped.swap(0, SeqCst);
+    changed |= crate::input::receive_from::<19>(socket, status, |sender, bytes| {
         let (port, signal, frame) = decode(bytes)?;
         if frame.is_some() {
             newest = frame;
         }
-        parameters.set_input_level(usize::from(port - 1), signal);
-        let mut changed = false;
-        for i in 0..controls.input_mappings.len() {
-            let mapping = controls.input_mappings[i];
-            if let Some(value) = mapping.value(port, signal) {
-                controls.set_parameter(mapping.parameter, usize::from(mapping.channel - 1), value);
-                changed = true;
-            }
+        if playback && *outstanding >= OUTSTANDING {
+            dropped += 1;
+            return Some(Continue(false));
         }
-        Some(changed)
+        let event = Level::new(sender, port, signal, frame, controls);
+        if playback {
+            exchange
+                .incoming
+                .push(Arc::new(event))
+                .expect("CV event admission capacity");
+            *outstanding += 1;
+            Some(Continue(false))
+        } else {
+            parameters.set_input_level(usize::from(port - 1), signal);
+            event.panel(controls);
+            Some(Continue(true))
+        }
     });
+    status.dropped += dropped;
     if newest.is_some() {
         status.last_source_frame = newest;
     }

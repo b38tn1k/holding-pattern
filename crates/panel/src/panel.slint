@@ -78,11 +78,19 @@ export component Panel inherits Window {
     in property <int> displacement-b: -32768;
     in property <string> instrument-pattern;
     in property <bool> live-overview;
+    in property <bool> arrangement-actions;
+    in property <bool> generator-actions;
+    in property <bool> voice-actions;
+    in property <bool> targets-frozen;
     in property <int> selected-voice;
     in property <int> live-muted;
     in property <string> live-scene;
     in property <string> channel-label;
     in property <string> field-name;
+    out property <bool> audio-health: root.field-name == "Audio health" && root.view-cursor < 0;
+    in property <string> observed-buffer: "—";
+    in property <string> callback-time: "—";
+    in property <string> callback-misses: "—";
     in property <string> field-value;
     in property <string> next-name;
     in property <string> next-value;
@@ -145,7 +153,11 @@ export component Panel inherits Window {
     in property <int> pad-x;
     in property <int> pad-y;
     callback move-pad(int, int);
-    callback button(int);
+    private property <bool> physical-pad-active: keys.has-focus && (root.xy-pad || (root.morphing && root.touch-morph));
+    callback physical-pad-changed(bool);
+    changed physical-pad-active => { root.physical-pad-changed(root.physical-pad-active); }
+    callback dispatch-button(int, bool);
+    function button(code: int) { root.dispatch-button(code, false); }
 
     in property <bool> can-choose-view;
     in property <string> view-title;
@@ -153,7 +165,7 @@ export component Panel inherits Window {
     in property <int> view-cursor: -1;
     callback open-views();
     callback choose-view(int);
-    callback button-input(int, bool, bool);
+    callback button-input(int, bool, bool) -> bool;
     callback release-buttons();
     pure function key-code(text: string) -> int {
         if (text == Key.UpArrow) { return 0; }
@@ -171,12 +183,17 @@ export component Panel inherits Window {
         return -1;
     }
     keys := FocusScope {
-        focus-changed-event => { if (!self.has-focus) { root.release-buttons(); } }
+        focus-changed-event => {
+            if (!self.has-focus) {
+                root.release-buttons();
+            }
+        }
         key-pressed(event) => {
             let code = root.key-code(event.text);
             if (code < 0) { return reject; }
-            root.button-input(code, true, false);
-            if (!event.repeat || code <= 4 || code == 10) { root.button(code); }
+            let was-held = root.button-input(code, true, false);
+            let repeated = event.repeat || was-held;
+            if (!repeated || code <= 3) { root.dispatch-button(code, repeated); }
             return accept;
         }
         key-released(event) => {
@@ -190,8 +207,9 @@ export component Panel inherits Window {
     Text { x: 8px; y: 5px; width: transport-label.x - self.x - 3px; overflow: elide; text: root.view-cursor >= 0 ? "Views" : root.mapping-open ? root.mapping-title : root.chain-open ? "Scene chain" : root.xy-pad ? (root.xy-recording ? "XY record" : root.xy-playing ? "XY loop" : "XY pad") : root.function-edit ? "Function" : root.step-mod ? "Step mod" : root.choosing-range ? "Phrase range" : root.meters ? "Mixer peaks" : root.custom-scale ? "Custom scale" : root.library ? root.library-title : root.preset ? "Sound presets" : root.tools-open ? "Phrase tools" : root.editing ? root.editor-title : root.view-title; color: #ffffff; font-size: 14px; font-weight: 700; }
     transport-label := Text { x: parent.width - self.width - 8px; y: 8px; width: self.preferred-width; text: root.no-audio ? "Audio unavailable" : root.recording ? root.position-label : root.position-label == "" ? root.clock-label : root.position-label + "  " + root.clock-label; color: #dddddd; font-size: 10px; horizontal-alignment: right; }
     Rectangle { x: 8px; y: 25px; width: 240px; height: 1px; background: #686868; }
-    Text { x: 8px; y: 31px; width: root.editing ? 192px : root.library || root.preset || root.custom-scale ? 240px : 162px; overflow: elide; text: root.xy-pad ? "X  " + root.pad-x + "%      Y  " + root.pad-y + "%" : root.channel-label; color: #dddddd; font-size: 10px; }
+    Text { x: 8px; y: 31px; width: root.editing ? 192px : root.library || root.preset || root.custom-scale ? 240px : 162px; overflow: elide; text: root.xy-pad ? "X  " + root.pad-x + "%      Y  " + root.pad-y + "%" : root.audio-health ? "Audio health · since launch" : root.channel-label; color: #dddddd; font-size: 10px; }
     if root.editing && !root.tools-open : SmallButton { x: 205px; y: 28px; width: 43px; height: 17px; label: "Back"; held(down) => { root.button-input(4, down, true); } pressed => { root.button(4); } }
+    if (root.preset || root.library) && root.field-name == "Replace slot?" : SmallButton { x: 175px; y: 28px; width: 73px; height: 17px; label: "OK: Replace"; held(down) => { root.button-input(11, down, true); } pressed => { root.button(11); } }
     if !root.xy-pad && !root.editing && !root.preset && !root.library && !root.custom-scale : SmallButton { x: 175px; y: 28px; width: 73px; height: 17px; label: root.ok-label; held(down) => { root.button-input(11, down, true); } pressed => { root.button(11); } }
     if root.xy-pad : Rectangle {
         x: 8px; y: 47px; width: 193px; height: 64px;
@@ -289,8 +307,8 @@ export component Panel inherits Window {
         Text { x: 95px; y: 60px; text: "−30"; color: #bbbbbb; font-size: 9px; }
         Text { x: 155px; y: 60px; text: "0 dBFS"; color: #bbbbbb; font-size: 9px; }
     }
-    if !root.xy-pad && !root.meters && !root.live-overview : Field { x: 8px; y: 48px; width: 193px; height: 20px; label: root.field-name; value: root.field-value; selected: root.choosing-range ? root.range-field == 0 : !root.editing-levels || root.tools-open; }
-    if !root.xy-pad && !root.meters && !root.live-overview && !root.instrument-monitor && !root.modulation-monitor && !root.scene-monitor : Field { x: 8px; y: root.sequence-view ? 99px : 70px; width: 193px; height: 18px; label: root.next-name; value: root.next-value; selected: root.choosing-range ? root.range-field == 1 : root.editing-levels && !root.tools-open; }
+    if !root.xy-pad && !root.meters && !root.live-overview : Field { x: 8px; y: 48px; width: 193px; height: 20px; label: root.audio-health ? "Buffer" : root.field-name; value: root.audio-health ? root.observed-buffer : root.field-value; selected: root.choosing-range ? root.range-field == 0 : !root.editing-levels || root.tools-open; }
+    if !root.xy-pad && !root.meters && !root.live-overview && !root.instrument-monitor && !root.modulation-monitor && !root.scene-monitor : Field { x: 8px; y: root.sequence-view ? 99px : 70px; width: 193px; height: 18px; label: root.audio-health ? "Mean / max" : root.next-name; value: root.audio-health ? root.callback-time : root.next-value; selected: root.choosing-range ? root.range-field == 1 : root.editing-levels && !root.tools-open; }
     if root.step-mod : Rectangle {
         x: 8px; y: 90px; width: 193px; height: 20px; background: #181818;
         for level[index] in root.mod-levels : Rectangle {
@@ -331,7 +349,7 @@ export component Panel inherits Window {
             TouchArea { clicked => { root.select-step(i + root.sequence-start); } }
         }
     }
-    if !root.sequence-view && !root.xy-pad && !root.meters && !root.step-mod && !root.live-overview && !root.instrument-monitor && !root.modulation-monitor && !root.scene-monitor : Field { x: 8px; y: 90px; width: 193px; height: 18px; label: root.third-name; value: root.third-value; selected: root.choosing-range && root.range-field == 2; }
+    if !root.sequence-view && !root.xy-pad && !root.meters && !root.step-mod && !root.live-overview && !root.instrument-monitor && !root.modulation-monitor && !root.scene-monitor : Field { x: 8px; y: 90px; width: 193px; height: 18px; label: root.audio-health ? "Underruns / late" : root.third-name; value: root.audio-health ? root.callback-misses : root.third-value; selected: root.choosing-range && root.range-field == 2; }
     if root.morphing && root.morph-position >= 0 : Rectangle {
         x: 8px; y: 108px; width: 193px; height: 10px;
         Text { x: 0px; text: "A"; width: 10px; color: #eeeeee; font-size: 9px; }
@@ -355,10 +373,10 @@ export component Panel inherits Window {
     SmallButton { x: 224px; y: 90px; width: 24px; height: 18px; label: "▼"; held(down) => { root.button-input(1, down, true); } pressed => { root.button(1); } }
 
     SmallButton { x: 8px; y: 119px; width: 44px; height: 19px; label: (root.mapping-open || root.chain-open) ? "Done" : (root.scene-copy || root.scene-groups) ? "Cancel" : root.scene-blend ? "Done" : root.xy-pad ? "Done" : root.step-mod ? "Done" : root.gesture-recording ? "Loop" : root.choosing-range ? "Done" : root.custom-scale ? "Done" : root.naming ? "Done" : root.morphing ? "Cancel" : (root.preset || root.library) ? "Back" : root.tools-open ? "Done" : root.editing ? root.editor-action : root.playing ? "Pause" : "Play"; held(down) => { root.button-input(5, down, true); } pressed => { root.button(5); } }
-    if !root.scene-copy && !root.chain-running : SmallButton { x: 56px; y: 119px; width: 44px; height: 19px; label: root.scene-groups ? "Only" : (root.mapping-open || root.chain-open) ? "Add" : root.scene-blend ? "A 0%" : root.xy-pad ? "Center" : root.step-mod ? "Len −" : root.gesture-recording ? "−" + (20 * root.gesture-step-size) : root.choosing-range ? "All" : root.custom-scale ? "Toggle" : root.naming ? "" : root.morphing ? "A 0%" : root.library ? "Save copy" : root.preset ? "Save" : root.tools-open ? "Undo" : root.editing ? "Note/rest" : "Voice"; held(down) => { root.button-input(6, down, true); } pressed => { root.button(6); } }
-    if !root.chain-running && !root.scene-copy && !root.xy-pad && (!root.choosing-range || root.range-field < 2) : SmallButton { x: 104px; y: 119px; width: 44px; height: 19px; label: root.scene-groups ? "All" : (root.mapping-open || root.chain-open) ? "Remove" : root.field-name == "Capture mix" ? "Scope −" : root.field-name == "Control rate" ? "CV out" : root.scene-blend ? "B 100%" : root.step-mod ? "−10" : root.gesture-recording ? "−" + (5 * root.gesture-step-size) : root.choosing-range ? "−16" : root.custom-scale ? "Root only" : root.naming ? "" : root.morphing ? "B 100%" : (root.preset || root.library) ? "Load" : root.tools-open ? "Redo" : root.editing-levels ? (root.next-name == "Ratchets" ? "−1" : "−10") : root.editing ? (root.next-name == "Sample" ? "Slot -" : "Model -") : root.muted ? "Unmute" : "Mute"; held(down) => { root.button-input(7, down, true); } pressed => { root.button(7); } }
-    if !root.scene-groups && !root.scene-copy && !root.xy-pad && (!root.choosing-range || root.range-field < 2) : SmallButton { x: 152px; y: 119px; width: 44px; height: 19px; label: root.mapping-open ? (root.mapping-fine ? "Coarse" : "Fine") : root.chain-open ? (root.field-name == "Written patterns" && !root.chain-running ? "Store" : "Recall") : root.scene-blend ? "−20" : root.step-mod ? "+10" : root.gesture-recording ? "+" + (5 * root.gesture-step-size) : root.choosing-range ? "+16" : root.custom-scale ? "Minor" : root.naming ? "" : root.morphing ? "Mode" : (root.preset || root.library) ? "Name" : root.tools-open ? "Revert" : root.editing-levels ? (root.next-name == "Ratchets" ? "+1" : "+10") : root.editing ? (root.next-name == "Sample" ? "Slot +" : "Model +") : root.field-name == "Control rate" ? "Inputs" : root.field-name == "Recall bars" ? "Chain" : root.field-name == "Capture mix" ? "Scope +" : root.field-name == "Recall mix" ? "Blend" : "Mutate"; held(down) => { root.button-input(8, down, true); } pressed => { root.button(8); } }
-    if !root.scene-groups && !root.scene-copy && !root.xy-pad : SmallButton { x: 200px; y: 119px; width: 48px; height: 19px; label: root.mapping-open ? "Save" : root.chain-open ? (root.chain-running ? "Stop" : "Start") : root.scene-blend ? "+20" : root.step-mod ? "Len +" : root.gesture-recording ? "+" + (20 * root.gesture-step-size) : root.choosing-range ? "Tools" : root.custom-scale ? "" : root.naming ? "" : root.morphing ? "Apply" : root.library ? (root.library-title == "Projects" ? "" : root.library-title == "Instruments" ? "Patterns" : "Instr.") : root.preset ? "Vary" : root.tools-open ? "Commit" : root.editing ? "Save" : root.field-name == "Capture mix" ? "Groups" : root.field-name == "Recall mix" ? "Copy" : root.frozen ? "Unfreeze" : "Freeze"; held(down) => { root.button-input(9, down, true); } pressed => { root.button(9); } }
+    if !root.scene-copy && (!root.chain-running || root.arrangement-actions || root.generator-actions || root.voice-actions) : SmallButton { x: 56px; y: 119px; width: 44px; height: 19px; label: (root.generator-actions || root.voice-actions) ? "All" : root.arrangement-actions ? "Build" : root.scene-groups ? "Only" : (root.mapping-open || root.chain-open) ? "Add" : root.scene-blend ? "A 0%" : root.xy-pad ? "Center" : root.step-mod ? "Len −" : root.gesture-recording ? "−" + (20 * root.gesture-step-size) : root.choosing-range ? "All" : root.custom-scale ? "Toggle" : root.naming ? "" : root.morphing ? "A 0%" : root.library ? "Save copy" : root.preset ? "Save" : root.tools-open ? "Undo" : root.editing ? "Note/rest" : "Voice"; held(down) => { root.button-input(6, down, true); } pressed => { root.button(6); } }
+    if (!root.chain-running || root.arrangement-actions || root.generator-actions || root.voice-actions) && !root.scene-copy && !root.xy-pad && (!root.choosing-range || root.range-field < 2) : SmallButton { x: 104px; y: 119px; width: 44px; height: 19px; label: (root.generator-actions || root.voice-actions) ? "Clear" : root.arrangement-actions ? "Break" : root.scene-groups ? "All" : (root.mapping-open || root.chain-open) ? "Remove" : root.field-name == "Capture mix" ? "Scope −" : root.field-name == "Control rate" ? "CV out" : root.scene-blend ? "B 100%" : root.step-mod ? "−10" : root.gesture-recording ? "−" + (5 * root.gesture-step-size) : root.choosing-range ? "−16" : root.custom-scale ? "Root only" : root.naming ? "" : root.morphing ? "B 100%" : (root.preset || root.library) ? "Load" : root.tools-open ? "Redo" : root.editing-levels ? (root.next-name == "Ratchets" ? "−1" : "−10") : root.editing ? (root.next-name == "Sample" ? "Slot -" : "Model -") : root.muted ? "Unmute" : "Mute"; held(down) => { root.button-input(7, down, true); } pressed => { root.button(7); } }
+    if !root.scene-groups && !root.scene-copy && !root.xy-pad && (!root.choosing-range || root.range-field < 2) : SmallButton { x: 152px; y: 119px; width: 44px; height: 19px; label: root.voice-actions ? "Enter" : root.generator-actions ? "Regen" : root.arrangement-actions ? "Fill" : root.mapping-open ? (root.mapping-fine ? "Coarse" : "Fine") : root.chain-open ? (root.field-name == "Written patterns" && (!root.chain-running || root.arrangement-actions || root.generator-actions || root.voice-actions) ? "Store" : "Recall") : root.scene-blend ? "−20" : root.step-mod ? "+10" : root.gesture-recording ? "+" + (5 * root.gesture-step-size) : root.choosing-range ? "+16" : root.custom-scale ? "Minor" : root.naming ? "" : root.morphing ? "Mode" : (root.preset || root.library) ? "Name" : root.tools-open ? "Revert" : root.editing-levels ? (root.next-name == "Ratchets" ? "+1" : "+10") : root.editing ? (root.next-name == "Sample" ? "Slot +" : "Model +") : root.field-name == "Control rate" ? "Inputs" : root.field-name == "Recall bars" ? "Chain" : root.field-name == "Capture mix" ? "Scope +" : root.field-name == "Recall mix" ? "Blend" : "Mutate"; held(down) => { root.button-input(8, down, true); } pressed => { root.button(8); } }
+    if !root.scene-groups && !root.scene-copy && !root.xy-pad : SmallButton { x: 200px; y: 119px; width: 48px; height: 19px; label: root.voice-actions ? "Remove" : root.generator-actions ? (root.targets-frozen ? "Thaw" : "Freeze") : root.arrangement-actions ? "Drop" : root.mapping-open ? "Save" : root.chain-open ? (root.chain-running ? "Stop" : "Start") : root.scene-blend ? "+20" : root.step-mod ? "Len +" : root.gesture-recording ? "+" + (20 * root.gesture-step-size) : root.choosing-range ? "Tools" : root.custom-scale ? "" : root.naming ? "" : root.morphing ? "Apply" : root.library ? (root.library-title == "Projects" ? "" : root.library-title == "Instruments" ? "Patterns" : "Instr.") : root.preset ? "Vary" : root.tools-open ? "Commit" : root.editing ? "Save" : root.field-name == "Capture mix" ? "Groups" : root.field-name == "Recall mix" ? "Copy" : root.frozen ? "Unfreeze" : "Freeze"; held(down) => { root.button-input(9, down, true); } pressed => { root.button(9); } }
     if root.xy-pad : SmallButton { x: 104px; y: 119px; width: 44px; height: 19px; label: root.xy-recording ? "Loop" : "Record"; held(down) => { root.button-input(7, down, true); } pressed => { root.button(7); } }
     if root.xy-pad && root.xy-has-loop && !root.xy-recording : SmallButton { x: 152px; y: 119px; width: 44px; height: 19px; label: "Overdub"; held(down) => { root.button-input(8, down, true); } pressed => { root.button(8); } }
     if root.xy-pad && root.xy-has-loop && !root.xy-recording : SmallButton { x: 200px; y: 119px; width: 44px; height: 19px; label: root.xy-playing ? "Hold" : "Play"; held(down) => { root.button-input(9, down, true); } pressed => { root.button(9); } }

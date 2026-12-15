@@ -1,5 +1,6 @@
 //! Button-only scene-chain editing and transport.
 use super::Controls;
+use music::scene::FadeCurve;
 use music::scene_chain::{ChainPlan, ChainStep, Follow, MAX_STEPS};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -19,8 +20,16 @@ impl Controls {
         self.chain_editor.request.take()
     }
 
-    pub(crate) fn chain_cursor(&self) -> (u64, u64) {
-        (self.chain_editor.run_id, self.chain_editor.ack)
+    pub(crate) fn scene_cursor(&self) -> crate::audio::SceneCursor {
+        crate::audio::SceneCursor {
+            cv_ack: self.cv_ack,
+            link_tempo_command: self.link_tempo_command,
+            chain_id: self.chain_editor.run_id,
+            chain_ack: self.chain_editor.ack,
+            blend_id: self.blend_bank.as_ref().map_or(0, |b| b.id),
+            blend_ack: self.blend_ack,
+            at_target: self.scene_blend.is_some_and(|b| b.amount == 100),
+        }
     }
 
     pub(crate) fn chain_id(&self) -> u64 {
@@ -38,7 +47,9 @@ impl Controls {
     }
 
     pub(crate) fn start_chain(&mut self, audio_ready: bool) -> Result<(), &'static str> {
-        let plan = ChainPlan::prepare(&self.scene_chain, self.mixer_scenes)?;
+        let mut patterns = self.scene_patterns.clone();
+        let plan =
+            ChainPlan::prepare_with_patterns(&self.scene_chain, self.mixer_scenes, &mut patterns)?;
         if !audio_ready {
             return Err("Audio unavailable");
         }
@@ -46,7 +57,7 @@ impl Controls {
         let ed = &mut self.chain_editor;
         ed.run_id = NEXT.fetch_add(1, Ordering::Relaxed);
         ed.playing = None;
-        let patterns = std::sync::Arc::new(self.scene_patterns.clone());
+        let patterns = std::sync::Arc::new(patterns);
         ed.patterns = Some(patterns.clone());
         ed.ack = 0;
         ed.request = Some(crate::audio::ChainRequest {
@@ -108,7 +119,7 @@ impl Controls {
                 }
             }
             key @ (2 | 3 | 8)
-                if ed.run_id == 0 && ed.field == 7 && !self.scene_chain.is_empty() =>
+                if ed.run_id == 0 && ed.field == 8 && !self.scene_chain.is_empty() =>
             {
                 let slot = usize::from(self.scene_chain[ed.step].slot - 1);
                 if key == 2 {
@@ -125,18 +136,14 @@ impl Controls {
             }
             8 if !self.scene_chain.is_empty() => {
                 let slot = usize::from(self.scene_chain[ed.step].slot - 1);
-                if let Some(scene) = self.mixer_scenes[slot] {
-                    ed.run_id = 0;
-                    self.queued_scene = None;
-                    self.queued_slot = None;
-                    self.apply_scene(&scene);
-                    self.last_recalled_slot = Some(slot);
-                    self.status = format!("Recalled mix {}", slot + 1);
+                if self.mixer_scenes[slot].is_some() {
+                    self.stop_chain();
+                    self.recall_slot_at(slot, self.voice, music::scene::RecallTime::Immediate);
                 } else {
                     self.status = "Empty mix slot".into();
                 }
             }
-            0 | 1 if ed.run_id == 0 => ed.field = (ed.field + if code == 0 { 7 } else { 1 }) % 8,
+            0 | 1 if ed.run_id == 0 => ed.field = (ed.field + if code == 0 { 8 } else { 1 }) % 9,
             6 if ed.run_id == 0 && self.scene_chain.len() < MAX_STEPS => {
                 if !self.scene_chain.is_empty() {
                     ed.step += 1;
@@ -170,6 +177,7 @@ impl Controls {
                         3 => s.fade_bars = adjust(s.fade_bars, 0, 64),
                         4 => s.repeats = adjust(s.repeats, 1, 64),
                         5 => s.advance_chance = adjust(s.advance_chance, 0, 100),
+                        7 => s.curve = super::cycle(&FadeCurve::ALL, s.curve, delta),
                         _ => {
                             s.follow = super::cycle(
                                 &[Follow::Next, Follow::Restart, Follow::Stop],
@@ -217,6 +225,7 @@ impl Controls {
             3 => ("Fade bars", s.fade_bars.to_string()),
             4 => ("Repeats", s.repeats.to_string()),
             5 => ("Advance", format!("{}%", s.advance_chance)),
+            7 => ("Fade curve", s.curve.label().into()),
             6 => ("Follow action", format!("{:?}", s.follow)),
             _ => (
                 "Written patterns",

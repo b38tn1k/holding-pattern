@@ -1,4 +1,6 @@
 //! Tempo-synchronized modulation sampled on audio block boundaries.
+pub mod source;
+use source::{LiveInput, ModulationSource};
 pub const BLOCK: usize = 24;
 pub const SAMPLE_RATE: u32 = 48_000;
 use crate::{
@@ -164,26 +166,56 @@ impl ControlClock {
         base: &Performance,
         timing: crate::external_clock::Timing,
     ) {
-        use crate::external_clock::Timing;
-        let phase = match timing {
-            Timing::Internal => {
-                self.advance(base);
-                return;
-            }
-            Timing::External(pos) if base.running => pos.beat_phase(),
-            _ => self.phase,
-        };
-        self.phase = phase;
-        self.advance(base);
-        self.phase = phase;
+        self.advance_with_transport(base, timing, self.transport(base));
+    }
+
+    fn previous_position(&self, slot: u8, fallback: u8) -> u8 {
+        self.route_scene_position
+            .filter(|(n, _)| *n == slot)
+            .map_or(fallback, |(_, p)| p)
+    }
+
+    pub fn transport(&self, base: &Performance) -> crate::scene::SceneTransport {
+        base.routed_blend
+            .as_ref()
+            .and_then(|blend| {
+                blend.transport_at(self.previous_position(blend.slot, base.scene_position))
+            })
+            .unwrap_or(crate::scene::SceneTransport {
+                tempo: base.tempo,
+                swing: base.swing,
+                meter: base.meter,
+            })
     }
 
     pub fn advance(&mut self, base: &Performance) {
+        self.advance_with_clock(base, crate::external_clock::Timing::Internal);
+    }
+
+    pub fn advance_with_transport(
+        &mut self,
+        base: &Performance,
+        timing: crate::external_clock::Timing,
+        transport: crate::scene::SceneTransport,
+    ) {
+        use crate::external_clock::Timing;
+        let external_phase = match timing {
+            Timing::Internal => None,
+            Timing::External(pos) if base.running => Some(pos.beat_phase()),
+            _ => Some(self.phase),
+        };
+        if let Some(phase) = external_phase {
+            self.phase = phase;
+        }
+        let count = base
+            .routed_blend
+            .as_ref()
+            .and_then(|blend| {
+                blend.channel_count_at(self.previous_position(blend.slot, base.scene_position))
+            })
+            .unwrap_or(base.channel_count);
         let scene_routes = base.routed_blend.as_ref().and_then(|blend| {
-            let position = self
-                .route_scene_position
-                .filter(|(slot, _)| *slot == blend.slot)
-                .map_or(base.scene_position, |(_, pos)| pos);
+            let position = self.previous_position(blend.slot, base.scene_position);
             let mut routes = blend.target.routes_at(&blend.start, position)?;
             // A live scene-position controller must keep driving the blend even if the
             // recalled slot contains a different destination.
@@ -205,23 +237,23 @@ impl ControlClock {
         let roles = std::array::from_fn(|i| base.channels[i].generator_role);
         if self.frames_left == 0
             || self.roles != roles
-            || self.channel_count != base.channel_count
+            || self.channel_count != count
             || self.rate != base.control_rate
             || self.routes != *routes
             || self.gesture != base.gesture
-            || self.meter != base.meter
+            || self.meter != transport.meter
             || self.seed != base.seed
         {
             for (i, role) in roles.iter().enumerate() {
-                if *role != self.roles[i] || i >= base.active_channels() {
+                if *role != self.roles[i] || i >= usize::from(count) {
                     self.last_events[i] = None;
                     self.steps[i] = None;
                 }
             }
             self.roles = roles;
-            self.channel_count = base.channel_count;
+            self.channel_count = count;
             self.gesture = base.gesture;
-            self.meter = base.meter;
+            self.meter = transport.meter;
             self.seed = base.seed;
             self.rate = base.control_rate;
             if self.routes != *routes {
@@ -244,25 +276,16 @@ impl ControlClock {
                 .offsets
                 .iter_mut()
                 .zip(self.routes)
-                .take(base.active_channels())
+                .take(usize::from(count.max(base.channel_count)))
                 .enumerate()
             {
                 for (slot, (offset, route)) in offsets.iter_mut().zip(routes).enumerate() {
-                    if route.source.follows_note()
-                        || route.source.uses_generator()
-                        || route.source.external()
-                        || route.source.touch_axis().is_some()
-                        || route.source.button_mask().is_some()
-                        || matches!(
-                            route.source,
-                            Wave::SequencePosition | Wave::ClockPulse | Wave::MacroA | Wave::MacroB
-                        )
-                    {
+                    if matches!(route.source.modulation_source(), ModulationSource::Live(_)) {
                         continue;
                     }
                     let unit = match route.source {
-                        Wave::BeatPhase => (BEAT / 4) * base.meter.steps_per_beat(),
-                        Wave::BarPhase => (BEAT / 4) * base.meter.steps_per_bar(),
+                        Wave::BeatPhase => (BEAT / 4) * transport.meter.steps_per_beat(),
+                        Wave::BarPhase => (BEAT / 4) * transport.meter.steps_per_bar(),
                         _ => BEAT,
                     };
                     let cycle = unit * u64::from(route.beats.max(1));
@@ -282,11 +305,14 @@ impl ControlClock {
             self.note_frame += BLOCK as u64;
             self.phase = self
                 .phase
-                .wrapping_add(BLOCK as u64 * u64::from(base.tempo));
+                .wrapping_add(BLOCK as u64 * u64::from(transport.tempo));
         }
         self.free_frames = (self.free_frames + BLOCK as u64) % (8 * u64::from(SAMPLE_RATE));
         if base.running || base.gesture.free {
             self.frames_left -= BLOCK as u32;
+        }
+        if let Some(phase) = external_phase {
+            self.phase = phase;
         }
     }
 
@@ -365,8 +391,9 @@ impl ControlClock {
         self.apply_routes(base, result, RouteStage::Grid, ensemble);
         if let Some(blend) = &base.routed_blend {
             let state = result.get_or_insert_with(|| *base);
-            let boundary =
-                pulse.is_some_and(|p| crate::scene::RecallTime::Bar.due_pulse(state, 0, p));
+            let boundary = pulse.is_some_and(|p| {
+                p.is_multiple_of(self.meter.steps_per_bar() * crate::sequencing::PULSES_PER_STEP)
+            });
             self.route_scene_position = Some((blend.slot, state.scene_position));
             blend.apply(
                 state,
@@ -391,135 +418,79 @@ impl ControlClock {
             base.routed_blend
                 .as_ref()
                 .and_then(|blend| {
-                    let at = self
-                        .route_scene_position
-                        .filter(|(slot, _)| *slot == blend.slot)
-                        .map_or(base.scene_position, |(_, p)| p);
+                    let at = self.previous_position(blend.slot, base.scene_position);
                     blend.target.macro_positions_at(&blend.start, at)
                 })
                 .unwrap_or(base.macro_inputs)
         } else {
             result.as_ref().unwrap_or(base).macro_inputs
         };
-        let active = |route: &Route| {
-            use crate::modulation::Wave;
-            route.enabled
-                && match route.source {
-                    Wave::Off => false,
-                    Wave::Gesture => {
-                        base.gesture.live.is_some() || base.gesture.points.iter().any(|&v| v <= 100)
-                    }
-                    _ => true,
-                }
+        let count = if stage == RouteStage::Grid {
+            usize::from(self.channel_count)
+        } else {
+            result.as_ref().unwrap_or(base).active_channels()
         };
-        for (voice, (routes, offsets)) in self
-            .routes
-            .iter()
-            .zip(self.offsets)
-            .take(base.active_channels())
-            .enumerate()
+        // A controller on an outgoing instrument can still reverse the scene change.
+        let lanes = if stage == RouteStage::Grid {
+            count.max(base.active_channels())
+        } else {
+            count
+        };
+        for (voice, (routes, offsets)) in
+            self.routes.iter().zip(self.offsets).take(lanes).enumerate()
         {
             let grid = if stage == RouteStage::Grid {
                 base
             } else {
                 result.as_ref().unwrap_or(base)
             };
-            let event = self.last_events[voice].as_ref();
-            let selected = routes.map(|r| RouteStage::for_target(r.target) == stage);
+            let selected = routes.map(|r| {
+                RouteStage::for_target(r.target) == stage
+                    && (voice < count || r.target == crate::Parameter::ScenePosition)
+            });
             if !selected[0] && !selected[1] {
                 continue;
             }
-            let generated = routes.map(|r| {
-                if !r.enabled
-                    || !r.source.uses_generator()
-                    || RouteStage::for_target(r.target) != stage
-                {
+            let input = LiveInput {
+                base,
+                grid,
+                voice,
+                ensemble,
+                macro_inputs,
+                clock: self,
+            };
+            let values = std::array::from_fn::<_, 2, _>(|i| {
+                let route = routes[i];
+                if !selected[i] || !route.enabled {
                     return None;
                 }
-                let input = r.generator_voice.map_or(voice, usize::from);
-                ensemble?.generator_signal(grid, input, r.source)
+                match route.source.modulation_source() {
+                    ModulationSource::Off => None,
+                    ModulationSource::Clocked(_)
+                        if route.source == Wave::Gesture
+                            && base.gesture.live.is_none()
+                            && !base.gesture.points.iter().any(|&v| v <= 100) =>
+                    {
+                        None
+                    }
+                    ModulationSource::Clocked(_) => Some(offsets[i]),
+                    ModulationSource::Live(sample) => {
+                        sample(&input, route).map(|v| route.scale_input(v))
+                    }
+                }
             });
-            let enabled = std::array::from_fn::<_, 2, _>(|i| {
-                let r = &routes[i];
-                active(r)
-                    && selected[i]
-                    && (!r.source.uses_generator() || generated[i].is_some())
-                    && (r.source != Wave::SequencePosition || self.steps[voice].is_some())
-                    && (event.is_some() || !r.source.follows_note())
-            });
+            let enabled = values.map(|v| v.is_some());
             let offsets: [i16; 2] = std::array::from_fn(|i| {
                 if !selected[i] {
                     return 0;
                 }
                 let route = routes[i];
                 let previous = &mut self.slew[voice][i];
-                if !enabled[i] {
+                let Some(wanted) = values[i] else {
                     *previous = None;
                     return 0;
-                }
-                let input = if generated[i].is_some() {
-                    generated[i]
-                } else if route.source == Wave::CvInput {
-                    let mv = f64::from(base.cv_millivolts[usize::from(route.input_port - 1)]);
-                    Some(if route.unipolar {
-                        2.0 * (mv / 5000.0).clamp(0.0, 1.0) - 1.0
-                    } else {
-                        (mv / 5000.0).clamp(-1.0, 1.0)
-                    })
-                } else if route.source == Wave::GateInput {
-                    Some(if base.gate_levels & (1 << (route.input_port - 1)) != 0 {
-                        1.0
-                    } else {
-                        -1.0
-                    })
-                } else if let Some(axis) = route.source.touch_axis() {
-                    let position = if base.xy_loop.playing {
-                        base.xy_loop.position(
-                            crate::gesture::Gesture::slot(self.gesture_sample_tick, route.beats),
-                            base.gesture.reverse,
-                        )
-                    } else {
-                        base.touch_xy
-                    };
-                    Some(f64::from(position[axis]) / 50.0 - 1.0)
-                } else if let Some(mask) = route.source.button_mask() {
-                    Some(if base.held_buttons & mask != 0 {
-                        1.0
-                    } else {
-                        -1.0
-                    })
-                } else if matches!(route.source, Wave::MacroA | Wave::MacroB) {
-                    let bank = usize::from(route.source == Wave::MacroB);
-                    Some(f64::from(macro_inputs[bank]) / 50.0 - 1.0)
-                } else if route.source == Wave::ClockPulse {
-                    let (rate, origin) = if route.clock_rate.is_auto() {
-                        (
-                            grid.channels[voice].rate,
-                            u64::from(grid.offsets[voice]) * crate::sequencing::PULSES_PER_STEP,
-                        )
-                    } else {
-                        (route.clock_rate, 0)
-                    };
-                    let period = rate.pulses(voice, grid.active_pattern(voice).is_some());
-                    let high = base.running
-                        && self
-                            .pulse
-                            .checked_sub(origin)
-                            .is_some_and(|p| p % period < period / 4);
-                    Some(if high { 1.0 } else { -1.0 })
-                } else if route.source == Wave::SequencePosition {
-                    let length = u64::from(grid.lengths[voice].max(1));
-                    self.steps[voice].map(|step| {
-                        let index =
-                            (step % length + u64::from(grid.channels[voice].rotation)) % length;
-                        2.0 * index as f64 / (length - 1).max(1) as f64 - 1.0
-                    })
-                } else if route.source.is_gate_envelope() {
-                    Some(2.0 * self.gates[voice].level(self.note_frame, route) - 1.0)
-                } else {
-                    event.and_then(|e| route.source.note_value(e))
                 };
-                let wanted = f64::from(input.map_or(offsets[i], |v| route.scale_input(v)));
+                let wanted = f64::from(wanted);
                 let mut value = wanted;
                 if route.slew_ms != 0
                     && let Some(last) = *previous
@@ -558,6 +529,52 @@ impl ControlClock {
 mod tests {
     use super::*;
     use crate::{Parameter, modulation::Wave};
+    #[test]
+    fn routed_size_changes_activate_new_routes_and_keep_the_controller_reachable() {
+        use crate::scene::{MixScope, MixerScene, RoutedBlend};
+        for (start, end, controller) in [(2, 6, 0), (6, 2, 5)] {
+            let mut base = Performance {
+                channel_count: start,
+                ..Default::default()
+            };
+            let a = MixerScene::capture_scoped(&base, MixScope::Mutes);
+            base.channel_count = end;
+            let b = MixerScene::capture_scoped(&base, MixScope::Mutes);
+            base.channel_count = start;
+            base.routed_blend = Some(RoutedBlend {
+                start: a,
+                target: b,
+                slot: 1,
+            });
+            let x = Route {
+                source: Wave::TouchX,
+                target: Parameter::ScenePosition,
+                unipolar: true,
+                depth: 100,
+                combine: crate::modulation::Combine::Replace,
+                ..Default::default()
+            };
+            base.routes[controller][0] = x;
+            base.routes[5][1] = Route {
+                source: Wave::TouchY,
+                target: Parameter::CvValue,
+                ..x
+            };
+            base.touch_xy = [100, 100];
+            let mut clock = ControlClock::default();
+            for _ in 0..3 {
+                let effective = clock.apply(&base).unwrap();
+                assert_eq!(effective.channel_count, end);
+                assert_eq!(
+                    effective.channels[5].cv_value,
+                    if end == 6 { 100 } else { 0 }
+                );
+            }
+            base.touch_xy[0] = 0;
+            assert_eq!(clock.apply(&base).unwrap().channel_count, start);
+        }
+    }
+
     #[test]
     fn a_live_controller_can_drive_a_scene_of_modulation_routes() {
         use crate::{
@@ -662,6 +679,40 @@ mod tests {
                     assert_eq!(effective.channels[0], base.channels[0]);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn switching_sampling_schedules_discards_unavailable_input_even_with_held_offsets() {
+        let mut state = Performance {
+            running: false,
+            control_rate: ControlRate::Hz250,
+            macro_inputs: [23, 0],
+            ..Default::default()
+        };
+        state.routes[0][0] = Route {
+            target: Parameter::Gain,
+            unipolar: true,
+            depth: 100,
+            combine: crate::modulation::Combine::Replace,
+            ..Default::default()
+        };
+        let mut clock = ControlClock::default();
+        for (source, expected) in [
+            (Wave::Square, Some(100)),
+            (Wave::Velocity, None),
+            (Wave::MacroA, Some(23)),
+            (Wave::GeneratorPitch, None),
+            (Wave::Sawtooth, Some(0)),
+            (Wave::Off, None),
+        ] {
+            state.routes[0][0].source = source;
+            let effective = clock.apply(&state).unwrap_or(state);
+            assert_eq!(clock.route_offsets(0)[0], expected, "{source:?}");
+            assert_eq!(
+                effective.channels[0].gain,
+                expected.map_or(state.channels[0].gain, |v| v as u8)
+            );
         }
     }
 

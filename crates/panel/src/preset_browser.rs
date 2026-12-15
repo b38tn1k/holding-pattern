@@ -14,6 +14,7 @@ pub struct Browser {
     cursor: Option<usize>,
     rng: Random,
     selected: String,
+    confirm_replace: bool,
 }
 
 impl Browser {
@@ -24,6 +25,7 @@ impl Browser {
             cursor: None,
             rng: Random(3576),
             selected: String::new(),
+            confirm_replace: false,
         };
         browser.refresh();
         browser
@@ -54,7 +56,9 @@ impl Browser {
                 format!("{:02} / 16", self.cursor.unwrap() + 1),
             ),
             0 => (
-                if self.slot < USER_SLOTS {
+                if self.confirm_replace {
+                    "Replace slot?"
+                } else if self.slot < USER_SLOTS {
                     "User slot"
                 } else {
                     "Factory"
@@ -75,6 +79,10 @@ impl Browser {
     }
 
     pub fn button(&mut self, code: i32, channel: &mut Channel) -> io::Result<&'static str> {
+        if self.confirm_replace && code == 6 {
+            return Ok("OK to replace · Back cancels");
+        }
+        let replace = std::mem::take(&mut self.confirm_replace) && code == 11;
         if let Some(status) = super::name_editor::edit(&mut self.draft, &mut self.cursor, code) {
             return Ok(status);
         }
@@ -87,7 +95,7 @@ impl Browser {
                 self.refresh();
                 Ok("Select slot · Load or Save")
             }
-            6 => {
+            6 | 11 if code == 6 || replace => {
                 if self.slot >= USER_SLOTS {
                     return Ok("Choose a user slot to save");
                 }
@@ -99,7 +107,15 @@ impl Browser {
                 if !preset.valid() {
                     return Ok("Enter a sound name");
                 }
-                storage::write_json(&storage::preset_path(self.slot + 1)?, &preset)?;
+                let path = storage::preset_path(self.slot + 1)?;
+                match storage::publish_json(&path, &preset, replace) {
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        self.refresh();
+                        self.confirm_replace = true;
+                        return Ok("OK to replace · Back cancels");
+                    }
+                    result => result?,
+                }
                 self.selected = preset.name;
                 Ok("Saved sound")
             }

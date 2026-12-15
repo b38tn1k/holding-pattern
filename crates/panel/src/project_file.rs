@@ -33,13 +33,21 @@ pub(super) fn snapshot(controls: &Controls) -> Project {
         channel_names: controls.channel_names.clone(),
         mixer_scenes: controls.mixer_scenes,
         scene_patterns: controls.scene_patterns.clone(),
+        routed_phrases: controls.routed_phrases(),
         phrase_references: controls.phrase_references().clone(),
         input_mappings: controls.input_mappings.clone(),
         midi_mappings: controls.midi_mappings.clone(),
         osc_mappings: controls.osc_mappings.clone(),
+        gpio_mappings: controls.gpio_mappings.clone(),
+        gpio_transport: controls.gpio_transport,
+        gpio_scenes: controls.gpio_scenes,
         scene_chain: controls.scene_chain.clone(),
         scene_timing: controls.scene_timing,
         scene_bars: controls.scene_bars,
+        reference_scene: controls.reference_scene,
+        arrangement_actions: controls.arrangement_actions,
+        generator_targets: controls.generator_targets,
+        voice_targets: controls.voice_targets,
         performance,
         macros: controls.macros.clone(),
         assignments: controls.assignments,
@@ -78,10 +86,96 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn arrangement_assignments_round_trip_and_reject_invalid_slots() {
+        let mut c = Controls::default();
+        let mut project = snapshot(&c);
+        let assignments = [Some(4), None, Some(1), Some(4)];
+        project.arrangement_actions = assignments;
+        let encoded = serde_json::to_vec(&project).unwrap();
+        c.apply_project(crate::storage::decode_project(&encoded).unwrap());
+        assert_eq!(snapshot(&c).arrangement_actions, assignments);
+        for invalid in [0, 5] {
+            project.arrangement_actions[1] = Some(invalid);
+            assert!(project.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn reference_assignment_round_trips_and_rejects_out_of_range_slots() {
+        let mut c = Controls::default();
+        let mut project = snapshot(&c);
+        for slot in [None, Some(1), Some(4)] {
+            project.reference_scene = slot;
+            let encoded = serde_json::to_vec(&project).unwrap();
+            c.apply_project(crate::storage::decode_project(&encoded).unwrap());
+            assert_eq!(snapshot(&c).reference_scene, slot);
+        }
+        for slot in [0, 5] {
+            project.reference_scene = Some(slot);
+            assert!(project.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn routed_phrase_recovery_preserves_edits_and_partially_switched_tracks() {
+        use music::{
+            pattern::Pattern,
+            scene::{MixScope, MixerScene, RoutedBlend},
+            scene_patterns::{RoutedPhrases, ScenePatterns},
+        };
+        let mut c = Controls::default();
+        let mut project = snapshot(&c);
+        let s = &mut project.performance;
+        let scope = MixScope::Generators.union(MixScope::Phrases);
+        let mix = MixerScene::capture_scoped(s, scope);
+        s.channels[1].rotation = 7;
+        let destination = MixerScene::capture_scoped(s, scope);
+        s.channels[1].rotation = 0;
+        s.routed_blend = Some(RoutedBlend {
+            start: mix,
+            target: destination,
+            slot: 1,
+        });
+        let start = ScenePatterns::capture(s);
+        s.patterns[0] = Some(Pattern::default());
+        s.patterns[0].as_mut().unwrap().0[0] = 36;
+        let target = ScenePatterns::capture(s);
+        s.patterns[0].as_mut().unwrap().0[0] = 39;
+        project.routed_phrases = Some(RoutedPhrases {
+            start: start.into(),
+            target: target.into(),
+            target_mask: 1,
+        });
+        let bytes = serde_json::to_vec(&project).unwrap();
+        c.apply_project(crate::storage::decode_project(&bytes).unwrap());
+        let bank = c.blend_request.take().unwrap();
+        assert_eq!(bank.target_mask, 1);
+        let mut progress = crate::audio::PatternProgress {
+            sequence: 1,
+            ..Default::default()
+        };
+        progress.changed[1] = 1;
+        progress.slots[1] = 1;
+        assert!(c.receive_blend_phrases(bank.id, progress));
+        let saved = snapshot(&c);
+        assert_eq!(saved.performance.channels[1].rotation, 7);
+        let again = crate::storage::decode_project(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert!(again.routed_phrases == saved.routed_phrases);
+        assert_eq!(saved.routed_phrases.unwrap().target_mask, 3);
+        assert_eq!(saved.performance.patterns[0].unwrap().0[0], 39);
+        project.performance.routed_blend = None;
+        assert!(project.validate().is_err());
+    }
+
+    #[test]
     fn project_errors_identify_the_version_channel_or_reference() {
         use crate::storage::decode_project;
         for (bytes, expected) in [
-            (r#"{"version":8,"new_schema":[]}"#, "Project v8 unsupported"),
+            ("{", "Invalid project JSON"),
+            (
+                r#"{"version":8,"new_schema":[]}"#,
+                "Use v1–7 project (got v8)",
+            ),
             (r#"{"version":"7"}"#, "missing or invalid project version"),
             ("[]", "missing or invalid project version"),
         ] {
@@ -187,13 +281,21 @@ mod tests {
             channel_names: controls.channel_names.clone(),
             mixer_scenes: controls.mixer_scenes,
             scene_patterns: controls.scene_patterns.clone(),
+            routed_phrases: controls.routed_phrases(),
             phrase_references: controls.phrase_references().clone(),
             input_mappings: controls.input_mappings.clone(),
             midi_mappings: controls.midi_mappings.clone(),
             osc_mappings: controls.osc_mappings.clone(),
+            gpio_mappings: controls.gpio_mappings.clone(),
+            gpio_transport: controls.gpio_transport,
+            gpio_scenes: controls.gpio_scenes,
             scene_chain: controls.scene_chain.clone(),
             scene_timing: controls.scene_timing,
             scene_bars: controls.scene_bars,
+            reference_scene: controls.reference_scene,
+            arrangement_actions: controls.arrangement_actions,
+            generator_targets: controls.generator_targets,
+            voice_targets: controls.voice_targets,
             performance: controls.sound,
             macros: [None, None],
             assignments: [Parameter::Reverb, Parameter::Timbre],

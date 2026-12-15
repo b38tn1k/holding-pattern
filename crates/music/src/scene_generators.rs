@@ -5,11 +5,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct SceneGenerators {
     enabled: u8,
-    channels: [Generator; VOICES],
+    pub(super) channels: [Generator; VOICES],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Generator {
+pub(crate) struct Generator {
     source: PatternSource,
     role: Option<u8>,
     hits: Option<u8>,
@@ -23,6 +23,16 @@ struct Generator {
 }
 
 impl Generator {
+    pub(crate) fn valid(&self) -> bool {
+        self.role.is_none_or(|v| usize::from(v) < VOICES)
+            && self.hits.is_none_or(|v| v <= 128)
+            && self.tap <= crate::pattern::MAX_REGISTER_TAP
+            && self.rotation <= 31
+            && self.accent <= 100
+            && self.chance <= 100
+            && (-3..=3).contains(&self.ratchet)
+    }
+
     fn capture(c: Channel) -> Self {
         Self {
             source: c.pattern_source,
@@ -38,7 +48,7 @@ impl Generator {
         }
     }
 
-    fn apply(self, c: &mut Channel) {
+    pub(crate) fn apply(self, c: &mut Channel) {
         c.pattern_source = self.source;
         c.generator_role = self.role;
         c.euclidean_hits = self.hits;
@@ -70,15 +80,7 @@ impl SceneGenerators {
     }
 
     pub(super) fn valid(&self) -> bool {
-        self.channels.iter().all(|c| {
-            c.role.is_none_or(|v| usize::from(v) < VOICES)
-                && c.hits.is_none_or(|v| v <= 128)
-                && c.tap <= crate::pattern::MAX_REGISTER_TAP
-                && c.rotation <= 31
-                && c.accent <= 100
-                && c.chance <= 100
-                && (-3..=3).contains(&c.ratchet)
-        })
+        self.channels.iter().all(Generator::valid)
     }
 
     pub(super) fn write(self, words: &mut [u64]) {

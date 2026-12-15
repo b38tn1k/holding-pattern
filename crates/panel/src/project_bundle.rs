@@ -14,6 +14,20 @@ pub(crate) fn slots(project: &Project) -> BTreeSet<u8> {
         .channels
         .iter()
         .map(|c| c.sample_slot)
+        .chain(
+            project
+                .mixer_scenes
+                .iter()
+                .flatten()
+                .flat_map(music::scene::MixerScene::sample_slots),
+        )
+        .chain(
+            project
+                .performance
+                .routed_blend
+                .iter()
+                .flat_map(|b| b.start.sample_slots().chain(b.target.sample_slots())),
+        )
         .chain(project.phrase_references.values().map(|r| r.sample_slot))
         .filter(|&n| (1..=storage::USER_SLOTS as u8).contains(&n))
         .collect()
@@ -131,6 +145,13 @@ pub(crate) fn prepare_import(bundle: &Path, local: &Path) -> Result<Project> {
             *slot = mapped;
         }
     }
+    for scene in project.mixer_scenes.iter_mut().flatten() {
+        scene.remap_samples(&mapping);
+    }
+    if let Some(b) = &mut project.performance.routed_blend {
+        b.start.remap_samples(&mapping);
+        b.target.remap_samples(&mapping);
+    }
     Ok(project)
 }
 
@@ -198,35 +219,58 @@ pub fn bundle_name(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "pgbundle")
 }
 
-pub fn transfer_item<T: serde::Serialize>(
+fn user_sample(slot: u8) -> BTreeSet<u8> {
+    if (1..=storage::USER_SLOTS as u8).contains(&slot) {
+        BTreeSet::from([slot])
+    } else {
+        BTreeSet::new()
+    }
+}
+
+pub fn read_portable_item<T>(
     source: &Path,
-    dest: &Path,
     filename: &str,
     read: impl FnOnce(&Path) -> io::Result<T>,
-    sample: impl FnOnce(&mut T) -> &mut u8,
-    exporting: bool,
+    sample: impl Fn(&mut T) -> &mut u8,
 ) -> Result<T> {
-    let bundled_input = !exporting && source.is_dir();
+    let bundled_input = source.is_dir();
     let mut item = if bundled_input {
         read(&source.join(filename))?
     } else {
         read(source)?
     };
     let slot = sample(&mut item);
-    let referenced = if (1..=storage::USER_SLOTS as u8).contains(slot) {
-        BTreeSet::from([*slot])
-    } else {
-        BTreeSet::new()
-    };
     if bundled_input {
-        let mapping = install_assets(source, &storage::data_dir()?, referenced)?;
+        let mapping = install_assets(source, &storage::data_dir()?, user_sample(*slot))?;
         if let Some(mapped) = mapping.get(slot) {
             *slot = *mapped;
         }
-    } else if exporting && bundle_name(dest) {
-        export_assets(&storage::data_dir()?, dest, referenced, |stage| {
-            storage::write_json(&stage.join(filename), &item)
-        })?;
+    }
+    Ok(item)
+}
+
+pub fn export_item<T: serde::Serialize>(item: &T, slot: u8, dest: &Path, filename: &str) -> Result {
+    export_assets(&storage::data_dir()?, dest, user_sample(slot), |stage| {
+        storage::write_json(&stage.join(filename), item)
+    })
+}
+
+pub fn transfer_item<T: serde::Serialize>(
+    source: &Path,
+    dest: &Path,
+    filename: &str,
+    read: impl FnOnce(&Path) -> io::Result<T>,
+    sample: impl Fn(&mut T) -> &mut u8,
+    exporting: bool,
+) -> Result<T> {
+    let mut item = if exporting {
+        read(source)?
+    } else {
+        read_portable_item(source, filename, read, &sample)?
+    };
+    if exporting && bundle_name(dest) {
+        let slot = *sample(&mut item);
+        export_item(&item, slot, dest, filename)?;
         return Ok(item);
     }
     storage::write_json(dest, &item)?;
@@ -268,6 +312,27 @@ mod tests {
             music::project::InstrumentState::capture(&project.performance, 1),
         );
         project.performance.channels[1].sample_slot = 0;
+        // A scene-only sample collides with a different WAV on import.
+        for (dir, level) in [(&sender, 0.75), (&receiver, 0.125)] {
+            let mut w =
+                hound::WavWriter::create(asset(dir, 4), sample_import::asset_spec()).unwrap();
+            for _ in 0..2 {
+                w.write_sample::<f32>(level).unwrap();
+            }
+            w.finalize().unwrap();
+        }
+        project.performance.channels[3].sample_slot = 4;
+        let scene = music::scene::MixerScene::capture_scoped(
+            &project.performance,
+            music::scene::MixScope::Synth,
+        );
+        project.mixer_scenes[0] = Some(scene);
+        project.performance.routed_blend = Some(music::scene::RoutedBlend {
+            slot: 1,
+            start: scene,
+            target: scene,
+        });
+        project.performance.channels[3].sample_slot = 0;
         export(&project, &sender, &bundle).unwrap();
         assert!(asset(&bundle, 3).exists());
         assert!(export(&project, &sender, &bundle).is_err());
@@ -283,7 +348,21 @@ mod tests {
             [[0.5; 2]]
         );
         assert!(identical(&asset(&receiver, 2), &asset(&sender, 1)).unwrap());
-        assert!(!asset(&receiver, 3).exists());
+        let mapped = recalled.mixer_scenes[0]
+            .unwrap()
+            .sample_slots()
+            .nth(3)
+            .unwrap();
+        assert_ne!(mapped, 4);
+        assert!(identical(&asset(&receiver, mapped), &asset(&sender, 4)).unwrap());
+        assert_eq!(
+            sample_import::read_asset(&asset(&receiver, 4)).unwrap(),
+            [[0.125; 2]]
+        );
+        let routed = recalled.performance.routed_blend.unwrap();
+        for endpoint in [routed.start, routed.target] {
+            assert_eq!(endpoint.sample_slots().nth(3), Some(mapped));
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }

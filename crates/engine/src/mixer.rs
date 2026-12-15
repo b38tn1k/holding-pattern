@@ -92,6 +92,16 @@ impl ChannelFilter {
     }
 }
 
+impl crate::processors::ChannelProcessor for ChannelFilter {
+    fn process_block(
+        &mut self,
+        audio: &mut crate::processors::StereoBlock,
+        channel: &music::modulation::Channel,
+    ) {
+        self.process(audio, channel.filters[usize::from(self.high_pass)]);
+    }
+}
+
 struct StereoDelay {
     delay: Box<dyn AudioUnit>,
     feedback: [f32; 2],

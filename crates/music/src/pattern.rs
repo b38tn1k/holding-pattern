@@ -48,20 +48,7 @@ impl PatternSource {
         Self::AnalogRegister,
     ];
     pub fn name(self) -> &'static str {
-        [
-            "Written",
-            "Generated pitch",
-            "Euclidean rhythm",
-            "Brownian pitch",
-            "Weighted pitch",
-            "Arp up",
-            "Arp down",
-            "Arp pendulum",
-            "Evolving octaves",
-            "Drum fills",
-            "Settling pitch",
-            "Analog register",
-        ][self as usize]
+        self.generator().name
     }
     pub fn is_arpeggio(self) -> bool {
         matches!(self, Self::ArpUp | Self::ArpDown | Self::ArpPendulum)

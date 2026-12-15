@@ -27,7 +27,10 @@ package:
 # Prepare the binary and source sidecars together and verify both checksums.
 release: package
     scripts/package-source
-    cd out && sha256sum --check holding-pattern-aarch64.fap.AppImage.sha256 holding-pattern-source.tar.zst.sha256
+    scripts/verify-release --binary target/aarch64-unknown-linux-gnu/release/holding-pattern
+
+verify-release:
+    scripts/verify-release
 
 test:
     scripts/cargo-local test --workspace --locked

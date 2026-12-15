@@ -137,32 +137,28 @@ impl RangeEdit {
         channel: usize,
     ) -> Result<(), axum::http::StatusCode> {
         use axum::http::StatusCode;
-        use music::transform::PhraseAdjustment::{DuplicateCut, Stretch};
+        use music::transform::TransformError;
         if self.length != usize::from(state.lengths[channel])
             || state.active_pattern(channel).is_none()
         {
             return Err(StatusCode::CONFLICT);
         }
-        if self.start == 0
-            || self.end < self.start
-            || self.end > self.length
-            || !matches!(self.direction, -1 | 1)
-        {
-            return Err(StatusCode::UNPROCESSABLE_ENTITY);
-        }
-        if self.direction > 0
-            && matches!(self.tool, DuplicateCut | Stretch)
-            && self.length + self.end - self.start + 1 > music::pattern::MAX_STEPS
-        {
-            return Err(StatusCode::UNPROCESSABLE_ENTITY);
-        }
-        self.tool.adjust(
-            state,
-            channel,
-            self.start - 1..=self.end - 1,
-            self.direction,
-        );
-        Ok(())
+        let start = self
+            .start
+            .checked_sub(1)
+            .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+        let end = self
+            .end
+            .checked_sub(1)
+            .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+        self.tool
+            .try_adjust(state, channel, start..=end, self.direction)
+            .map_err(|err| match err {
+                TransformError::MissingPhrase => StatusCode::CONFLICT,
+                TransformError::InvalidRange | TransformError::TooLong => {
+                    StatusCode::UNPROCESSABLE_ENTITY
+                }
+            })
     }
 }
 

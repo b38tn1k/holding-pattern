@@ -68,10 +68,25 @@ pub fn prepare_from(
     state: &music::Performance,
     bundle: Option<&Path>,
 ) -> Result {
+    let active = state.channels[..state.active_channels()]
+        .iter()
+        .filter(|c| c.midi_channel == 0)
+        .map(|c| c.sample_slot);
+    let routed = state
+        .routed_blend
+        .iter()
+        .flat_map(|b| b.start.sample_slots().chain(b.target.sample_slots()));
+    prepare_slots(bank, active.chain(routed), bundle)
+}
+
+pub fn prepare_slots(
+    bank: &engine::SampleBank,
+    slots: impl Iterator<Item = u8>,
+    bundle: Option<&Path>,
+) -> Result {
     let mut error = None;
-    for channel in &state.channels[..state.active_channels()] {
-        let slot = channel.sample_slot;
-        if channel.midi_channel == 0 && slot != 0 && bank.clip(slot).is_none() {
+    for slot in slots {
+        if slot != 0 && bank.clip(slot).is_none() {
             let clip = match bundle {
                 Some(dir) if usize::from(slot) <= storage::USER_SLOTS => {
                     read_asset(&crate::project_bundle::asset(dir, slot))

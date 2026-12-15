@@ -15,6 +15,8 @@ pub struct Project {
     pub mixer_scenes: [Option<MixerScene>; 4],
     #[serde(default, skip_serializing_if = "empty_pattern_slots")]
     pub scene_patterns: crate::scene_patterns::PatternSlots,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routed_phrases: Option<crate::scene_patterns::RoutedPhrases>,
     /// Recoverable editor baselines keyed by the one-based instrument number.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub phrase_references: std::collections::BTreeMap<u8, InstrumentState>,
@@ -25,11 +27,30 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub osc_mappings: Vec<crate::osc::Mapping>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpio_mappings: Vec<crate::control_input::GpioMapping>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::gpio::TransportInputs::is_empty"
+    )]
+    pub gpio_transport: crate::gpio::TransportInputs,
+    #[serde(default, skip_serializing_if = "crate::gpio::SceneInputs::is_empty")]
+    pub gpio_scenes: crate::gpio::SceneInputs,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scene_chain: Vec<crate::scene_chain::ChainStep>,
     #[serde(default)]
     pub scene_timing: crate::scene::RecallTime,
     #[serde(default = "crate::scene::default_recall_bars")]
     pub scene_bars: u8,
+    /// One-based mixer slot used by the live return gesture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_scene: Option<u8>,
+    /// One-based scene slots for Build, Breakdown, Fill and Drop, respectively.
+    #[serde(default, skip_serializing_if = "empty_arrangement_actions")]
+    pub arrangement_actions: [Option<u8>; 4],
+    #[serde(default, skip_serializing_if = "empty_track_mask")]
+    pub generator_targets: u8,
+    #[serde(default, skip_serializing_if = "empty_track_mask")]
+    pub voice_targets: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playback: Option<crate::playback::PlaybackCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,6 +121,14 @@ pub fn default_channel_names() -> [String; crate::VOICES] {
     .map(str::to_owned)
 }
 
+fn empty_track_mask(mask: &u8) -> bool {
+    *mask == 0
+}
+
+fn empty_arrangement_actions(actions: &[Option<u8>; 4]) -> bool {
+    actions.iter().all(Option::is_none)
+}
+
 fn empty_pattern_slots(slots: &crate::scene_patterns::PatternSlots) -> bool {
     slots.iter().all(Option::is_none)
 }
@@ -113,6 +142,31 @@ impl Project {
         let s = &self.performance;
         if s.routed_blend.is_some_and(|blend| !blend.valid()) {
             return Err(invalid("Invalid routed scene endpoints"));
+        }
+        if let Some(p) = &self.routed_phrases
+            && (s.routed_blend.is_none() || !p.start.valid() || !p.target.valid())
+        {
+            return Err(invalid("Invalid routed phrase endpoints"));
+        }
+        if self
+            .reference_scene
+            .is_some_and(|n| !(1..=self.mixer_scenes.len()).contains(&usize::from(n)))
+        {
+            return Err(invalid("Invalid reference scene slot"));
+        }
+        if self
+            .arrangement_actions
+            .iter()
+            .flatten()
+            .any(|&n| !(1..=self.mixer_scenes.len()).contains(&usize::from(n)))
+        {
+            return Err(invalid("Invalid arrangement action scene"));
+        }
+        if !self.gpio_scenes.valid() {
+            return Err(invalid("Invalid GPIO scene slot"));
+        }
+        if !s.gpio_outputs.valid() {
+            return Err(invalid("Invalid GPIO output assignment"));
         }
         if !s.clock_route.valid() {
             return Err(invalid("Invalid project clock output"));
@@ -210,6 +264,14 @@ impl Project {
                 self.osc_mappings.len() <= crate::control_input::MAX_MAPPINGS
                     && self.osc_mappings.iter().all(crate::osc::Mapping::valid),
                 "Invalid OSC mapping",
+            ),
+            (
+                self.gpio_mappings.len() <= crate::control_input::MAX_MAPPINGS
+                    && self
+                        .gpio_mappings
+                        .iter()
+                        .all(crate::control_input::GpioMapping::valid),
+                "Invalid GPIO mapping",
             ),
             (
                 self.scene_chain.len() <= crate::scene_chain::MAX_STEPS

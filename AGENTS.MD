@@ -43,9 +43,11 @@ Run commands from the repository root. Use the existing script entry points. The
 
 Record the target, configuration, and observed result when updating verification evidence. Desktop hardware playback, QEMU guest UI execution, and measurements on a physical Flipper answer different questions. Keep generated artifacts under `out/` and local toolchains and upstream checkouts under `.local/`.
 
+Track the name of each QEMU instance you start for testing. When testing ends, including after a failure or interruption, shut down each of those instances with `scripts/flipper-emu stop -n <name>`. Run `scripts/flipper-emu status` and confirm each one is stopped before handing off. For QEMU launched directly, track its PID and verify that the process has exited. Limit cleanup to instances you started.
+
 ## Backlog status
 
 Whenever a feature ships, update BACKLOG.MD and replace the entire contents of STATUS.MD with the current backlog report. Recount milestones from BACKLOG.MD, name the latest shipped change and its verification targets, and identify remaining work. Include the local update time. During active implementation, refresh the same report when a meaningful verification result changes what remains. Keep historical reports out of STATUS.MD. Put detailed test evidence in docs/Verification.md.
 
 
-For the current V1 backlog run, check the account’s seven-day Codex usage before each work batch and after long runs. At 30% used or higher, stop starting feature work, reach the nearest safe stopping point, rewrite STATUS.MD with verified progress, outstanding checks and the next concrete action, then pause the goal and hand it back to the user. Preserve the remaining allowance and leave weekly resets to the user.
+For the current V1 backlog run, check the account’s seven-day Codex usage before each work batch and after long runs. At 40% remaining or lower, stop starting feature work, reach the nearest safe stopping point, rewrite STATUS.MD with verified progress, outstanding checks and the next concrete action, then pause the goal and hand it back to the user. Preserve the remaining allowance and leave weekly resets to the user.

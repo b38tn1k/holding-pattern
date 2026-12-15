@@ -54,6 +54,25 @@ impl Diagnostics {
         }
     }
 }
+pub const PROVIDER: crate::output::OutputProvider = crate::output::OutputProvider {
+    id: "cv_notes",
+    label: "CV notes and gates",
+    open: |d| Output::configured(&d.notes),
+};
+
+impl crate::output::FrameOutput for Output {
+    fn emit_frame(&mut self, frame: &crate::output::OutputFrame<'_>) {
+        if let Some(strikes) = frame.engine.frame_strikes() {
+            self.emit(
+                frame.number,
+                frame.engine.external_gates(),
+                strikes,
+                frame.state.note_routes.as_ref(),
+            );
+        }
+    }
+}
+
 pub struct Output {
     high_ports: u8,
     last_frame: u64,
@@ -61,19 +80,24 @@ pub struct Output {
     sender: Sender,
 }
 impl Output {
-    pub fn configured(diagnostics: &Diagnostics) -> crate::Result<Option<Self>> {
+    pub fn configured(
+        diagnostics: &Diagnostics,
+    ) -> crate::Result<Option<crate::output::Connection>> {
         let Some(text) = clock_output::setting("PULSE_GARDEN_CV_NOTES_OUT", "cv-notes-out.json")?
         else {
             return Ok(None);
         };
         let config = Config::parse(&text)?;
-        let sender = Sender::connect(config.address, diagnostics.counters.clone())?;
+        let (sender, worker) = Sender::connect(config.address, diagnostics.counters.clone())?;
         let _ = diagnostics.config.set(config.clone());
-        Ok(Some(Self {
-            high_ports: 0,
-            last_frame: 0,
-            routes: config.routes,
-            sender,
+        Ok(Some(crate::output::Connection {
+            sender: Box::new(Self {
+                high_ports: 0,
+                last_frame: 0,
+                routes: config.routes,
+                sender,
+            }),
+            worker: Some(worker),
         }))
     }
     pub fn emit(
@@ -105,11 +129,7 @@ impl Output {
         while changed != 0 {
             let index = changed.trailing_zeros() as u8;
             let mask = 1 << index;
-            let mut packet = [0; 18];
-            packet[0] = b'G';
-            packet[1] = index + 1;
-            packet[2..10].copy_from_slice(&frame.to_be_bytes());
-            packet[10] = u8::from(levels & mask != 0);
+            let packet = crate::clock_output::gate_packet(index + 1, frame, levels & mask != 0);
             if self.sender.send(packet) {
                 self.high_ports ^= mask;
             }

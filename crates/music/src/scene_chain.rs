@@ -2,7 +2,7 @@
 use crate::{
     Performance,
     generative::Random,
-    scene::{MixerScene, RecallTime, SceneFade},
+    scene::{FadeCurve, MixerScene, RecallTime, SceneFade},
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,7 @@ pub struct ChainStep {
     pub slot: u8,
     pub hold_bars: u8,
     pub fade_bars: u8,
+    pub curve: FadeCurve,
     pub repeats: u8,
     pub advance_chance: u8,
     pub follow: Follow,
@@ -34,6 +35,7 @@ impl Default for ChainStep {
             slot: 1,
             hold_bars: 1,
             fade_bars: 0,
+            curve: FadeCurve::Linear,
             repeats: 1,
             advance_chance: 100,
             follow: Follow::Next,
@@ -59,6 +61,26 @@ pub struct ChainPlan {
 }
 
 impl ChainPlan {
+    pub fn sample_slots(&self) -> impl Iterator<Item = u8> + '_ {
+        self.steps[..self.length]
+            .iter()
+            .filter_map(|s| self.scenes[usize::from(s.slot - 1)].as_ref())
+            .flat_map(MixerScene::sample_slots)
+    }
+
+    pub fn prepare_with_patterns(
+        steps: &[ChainStep],
+        mut scenes: [Option<MixerScene>; 4],
+        patterns: &mut crate::scene_patterns::PatternSlots,
+    ) -> Result<Self, &'static str> {
+        for (scene, attachment) in scenes.iter_mut().zip(patterns) {
+            if let (Some(scene), Some(phrases)) = (scene, attachment) {
+                scene.schedule_with_phrases(phrases);
+            }
+        }
+        Self::prepare(steps, scenes)
+    }
+
     pub fn prepare(
         steps: &[ChainStep],
         scenes: [Option<MixerScene>; 4],
@@ -101,6 +123,10 @@ pub struct ChainPlayer {
 }
 
 impl ChainPlayer {
+    pub fn sample_slots(&self) -> impl Iterator<Item = u8> + '_ {
+        self.plan.sample_slots()
+    }
+
     pub fn new(plan: ChainPlan, seed: u64) -> Self {
         Self {
             plan,
@@ -145,7 +171,8 @@ impl ChainPlayer {
             target.recall(state);
             target
         } else {
-            let fade = SceneFade::start(0, pulse, step.fade_bars, target.scope, state);
+            let mut fade = SceneFade::start_for_scene(0, pulse, step.fade_bars, &target, state);
+            fade.curve = step.curve;
             let current = fade.current();
             self.fade = Some(fade);
             current
@@ -275,6 +302,38 @@ mod tests {
             }
             assert_eq!(chain.step(), usize::from(pulse >= 3 * BAR));
             assert_eq!(chain.finished(), pulse == 6 * BAR);
+        }
+    }
+
+    #[test]
+    fn each_chain_curve_preserves_the_duration_and_discrete_endpoint() {
+        let legacy: ChainStep = serde_json::from_str(r#"{"fade_bars":1}"#).unwrap();
+        assert_eq!(legacy.curve, FadeCurve::Linear);
+        for (curve, midpoint) in [
+            (FadeCurve::Linear, 50),
+            (FadeCurve::EaseIn, 25),
+            (FadeCurve::EaseOut, 75),
+        ] {
+            let mut state = Performance {
+                master: 100,
+                ..Default::default()
+            };
+            state.channels[0].mute = true;
+            let scene = MixerScene::capture(&state);
+            state.master = 0;
+            state.channels[0].mute = false;
+            let step = ChainStep { curve, ..legacy };
+            let plan = ChainPlan::prepare(&[step], [Some(scene), None, None, None]).unwrap();
+            let mut chain = ChainPlayer::new(plan, 0);
+            for pulse in 0..=2 * BAR {
+                chain.advance(pulse, &mut state);
+                if pulse == BAR / 2 {
+                    assert_eq!(state.master, midpoint);
+                }
+                assert_eq!(state.channels[0].mute, pulse >= BAR);
+                assert_eq!(chain.finished(), pulse == 2 * BAR);
+            }
+            assert_eq!(state.master, 100);
         }
     }
 

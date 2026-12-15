@@ -1,19 +1,15 @@
 # Holding Pattern backlog status
 
-Updated December 10, 2026 at 6:08 PM EST. **11 of 26 milestones complete.** Work paused at the requested **30% weekly usage** cutoff. [Full backlog](BACKLOG.MD)
+Updated December 15, 2026 at 07:08 AM EST. **Paused at the requested cutoff of 40% weekly usage remaining.** 16 of 26 milestones complete. [Full backlog](BACKLOG.MD)
 
-**Current checkpoint.** With transport stopped, **Immediate** scene recall restores the stored written phrases for editing. Copying a scene in the web editor carries its phrases along. Copying a mixer-only scene clears the destination’s old phrases.
-
-**Verified.** On desktop and Flipper OS 2517, the web editor copied slot 2 to slot 1, the panel restored notes 36 and 48, and the saved project retained both phrases with the transport stopped. All 240 workspace tests, formatting, Clippy and license checks passed. The ARM64 AppImage and source archive passed checksum verification. A clean guest launched the release at 256 × 144 with sound. Native playback had zero underruns in 746 callbacks. [Verification evidence](docs/Verification.md#individual-written-phrase-recall-with-transport-stopped)
+**Panel navigation guide verified (§16).** The guide names the view and row for common tasks. A regression checked 61 distinct routes. The ARM64 AppImage navigated all seven named views and reopened Views from All controls during playback. The guest reported 210 underruns and zero stream errors. All 286 workspace tests and the release audit passed. The emulator was verified stopped. [Guide and panel captures](docs/Verification.md#following-the-panel-guide)
 
 | Area | Complete |
 | --- | ---: |
-| P0 · Compose, play and recover an ensemble | 5 / 11 |
-| P1 · Transform, arrange and record | 4 / 6 |
-| P2 · Additional interfaces | 0 / 3 |
+| P0 · Compose, play and recover an ensemble | 7 / 11 |
+| P1 · Transform, arrange and record | 5 / 6 |
+| P2 · Additional interfaces | 1 / 3 |
 | P3 · UI/UX and playability | 1 / 2 |
-| Engineering and release evidence | 1 / 4 |
+| Engineering and release evidence | 2 / 4 |
 
-**Resume here.** Implement individual recall while the transport is running. Use the audio clock to switch each instrument on its outgoing cycle boundary after the selected recall time. Test replacement of a pending recall and editing a track after it has switched. Then cover manual and routed scene transitions. See the existing [chain regression and emulator evidence](docs/Verification.md#written-patterns-in-scene-chains).
-
-Physical-device storage, MIDI, touchpad, audio, voice limits and GPIO acceptance still require hardware.
+**Resume here (§16).** Make the selected instrument’s pattern library directly available from Sequence without losing the bass shortcut. Verify saving and reloading a non-bass pattern on the panel, check bass isolation and refresh the guide. Physical timing, media and one-handed use remain open.

@@ -6,7 +6,7 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -107,26 +107,29 @@ pub struct Output {
     phase: Phase,
     voices: crate::midi_notes::Voices,
 }
-pub struct Worker(Option<JoinHandle<()>>);
-impl Drop for Worker {
-    fn drop(&mut self) {
-        if let Some(handle) = self.0.take() {
-            let _ = handle.join();
-        }
+pub const PROVIDER: crate::output::OutputProvider = crate::output::OutputProvider {
+    id: "midi",
+    label: "MIDI",
+    open: |d| {
+        Output::open(d.midi.clone()).inspect_err(|e| {
+            let _ = d.midi.error.set(e.to_string());
+        })
+    },
+};
+
+impl crate::output::FrameOutput for Output {
+    fn emit_frame(&mut self, frame: &crate::output::OutputFrame<'_>) {
+        self.block(
+            frame.state,
+            frame.engine,
+            frame.buffer_start,
+            frame.buffer_offset,
+        );
     }
 }
+
 impl Output {
-    pub fn configured(diag: Arc<Diagnostics>) -> Option<(Self, Worker)> {
-        match Self::open(diag.clone()) {
-            Ok(output) => output,
-            Err(e) => {
-                eprintln!("MIDI output: {e}");
-                let _ = diag.error.set(e.to_string());
-                None
-            }
-        }
-    }
-    fn open(diag: Arc<Diagnostics>) -> crate::Result<Option<(Self, Worker)>> {
+    fn open(diag: Arc<Diagnostics>) -> crate::Result<Option<crate::output::Connection>> {
         let Some(setting) = crate::clock_output::setting("PULSE_GARDEN_MIDI_OUT", "midi-out.txt")?
         else {
             return Ok(None);
@@ -219,15 +222,15 @@ impl Output {
         let _ = diag
             .port
             .set(if name == "virtual" { label } else { name }.into());
-        Ok(Some((
-            Self {
+        Ok(Some(crate::output::Connection {
+            sender: Box::new(Self {
                 queue,
                 diag,
                 phase: Phase::default(),
                 voices: Default::default(),
-            },
-            Worker(Some(handle)),
-        )))
+            }),
+            worker: Some(handle),
+        }))
     }
     pub fn block(
         &mut self,
@@ -243,7 +246,7 @@ impl Output {
         let mut voices = self.voices;
         let mut batch = next.update(state.running, state.restart, engine.midi_tick());
         batch.notes = voices.update(
-            &state.channels,
+            engine.midi_outputs(),
             engine.external_gates(),
             strikes,
             self.phase.restart != Some(state.restart) || batch.transport == Some(0xfa),

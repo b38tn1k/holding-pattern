@@ -70,6 +70,21 @@ impl NoteQueue {
     }
 }
 
+pub const PROVIDER: crate::input::InputProvider = crate::input::InputProvider {
+    id: "midi",
+    label: "MIDI",
+    kind: crate::input::InputKind::Midi,
+    open: |params, has_playback, status| {
+        let Some(mut input) = Input::configured(params.live_midi.clone())? else {
+            return Ok(None);
+        };
+        status.midi_port = Some(input.port.clone());
+        Ok(Some(Box::new(move |controls, params, status| {
+            input.poll(has_playback.then_some(params), controls, status)
+        })))
+    },
+};
+
 pub struct Input {
     notes: Arc<NoteQueue>,
     _connection: MidiInputConnection<()>,

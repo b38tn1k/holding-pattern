@@ -1,7 +1,11 @@
 use mi_plaits_dsp::voice::{Modulations, Patch, Voice};
 use music::{Event, modulation::Channel};
 
-use crate::{BLOCK, SAMPLE_RATE};
+use crate::{
+    BLOCK, SAMPLE_RATE, VoiceAllocation,
+    instruments::{InstrumentBlock, InstrumentEngine},
+    processors::StereoBlock,
+};
 
 pub struct Synth {
     voice: Box<Voice<'static>>,
@@ -147,16 +151,151 @@ impl Synth {
     }
 }
 
+pub(crate) struct Plaits {
+    primary: Synth,
+    second: Synth,
+    allocation: VoiceAllocation,
+    live_keys: [Option<u8>; 2],
+    gate_ends: [f64; 2],
+    fade_blocks: u8,
+}
+
+impl Plaits {
+    pub(crate) fn new() -> Self {
+        Self {
+            primary: Synth::new(),
+            second: Synth::new(),
+            allocation: Default::default(),
+            live_keys: [None; 2],
+            gate_ends: [f64::INFINITY; 2],
+            fade_blocks: 0,
+        }
+    }
+}
+
+impl InstrumentEngine for Plaits {
+    fn release_live(&mut self, key: Option<u8>) {
+        for (held, end) in self.live_keys.iter().zip(&mut self.gate_ends) {
+            if held.is_some() && (key.is_none() || *held == key) {
+                *end = f64::NEG_INFINITY;
+            }
+        }
+    }
+    fn release_sustained(&mut self) {
+        self.gate_ends.fill(f64::NEG_INFINITY);
+    }
+    fn deactivate(&mut self) {
+        self.primary.silence_until_note();
+        self.second.silence_until_note();
+        self.allocation = Default::default();
+        self.gate_ends = [f64::INFINITY; 2];
+    }
+    fn reset_transport(&mut self) {
+        self.allocation = Default::default();
+        for end in &mut self.gate_ends {
+            if end.is_finite() {
+                *end = 0.0;
+            }
+        }
+    }
+    fn render(&mut self, mix: &mut StereoBlock, input: &InstrumentBlock<'_>) -> u8 {
+        let InstrumentBlock {
+            channel,
+            event,
+            running,
+            live_hit,
+            pulse,
+            step_pulses,
+            ..
+        } = *input;
+        let use_second = channel.dual_voice
+            && event.is_some_and(|e| {
+                for (pitch, end) in self.allocation.pitches.iter_mut().zip(self.gate_ends) {
+                    if pulse >= end {
+                        *pitch = None;
+                    }
+                }
+                self.allocation
+                    .trigger(e.note, channel.retrigger_pitch, channel.voice_steal)
+                    == 1
+            });
+        if let Some(hit) = event {
+            let slot = usize::from(use_second);
+            if !channel.dual_voice {
+                self.allocation.pitches[0] = Some(hit.note);
+                self.allocation.oldest = 1;
+            }
+            self.live_keys[slot] = live_hit.then_some(hit.note as u8);
+            self.gate_ends[slot] = if live_hit {
+                f64::INFINITY
+            } else {
+                hit.sounding_pulses(step_pulses)
+                    .map_or(f64::INFINITY, |duration| pulse + duration)
+            };
+        }
+        let primary = self.primary.render(
+            mix,
+            channel,
+            event.filter(|_| !use_second),
+            running || self.live_keys[0].is_some(),
+            pulse < self.gate_ends[0],
+        );
+        let secondary = if channel.dual_voice {
+            self.fade_blocks = 28;
+            self.second.render(
+                mix,
+                channel,
+                event.filter(|_| use_second),
+                running || self.live_keys[1].is_some(),
+                pulse < self.gate_ends[1],
+            )
+        } else {
+            self.allocation.pitches[1] = None;
+            self.live_keys[1] = None;
+            if self.fade_blocks > 0 {
+                // Let the previous second voice finish its gain ramp.
+                self.fade_blocks -= 1;
+                self.second.render(mix, channel, None, false, false)
+            } else {
+                false
+            }
+        };
+        u8::from(primary) + u8::from(secondary)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::InstrumentVoices;
+    fn play(
+        voices: &mut Plaits,
+        block: &mut StereoBlock,
+        channel: Channel,
+        event: Option<Event>,
+        pulse: f64,
+    ) {
+        voices.render(
+            block,
+            &InstrumentBlock {
+                channel,
+                event,
+                pulse,
+                step_pulses: 24,
+                running: true,
+                live_hit: false,
+                clip: &[],
+            },
+        );
+    }
 
     #[test]
     fn timed_gates_release_the_allocated_voice_and_retrigger_even_when_held() {
-        let mut voices = InstrumentVoices::new();
+        let mut voices = Plaits::new();
         let mut channel = music::Performance::default().channels[2];
-        channel.dual_voice = true;
+        let mut target = music::Performance::default();
+        target.channels[2].dual_voice = true;
+        let scene =
+            music::scene::MixerScene::capture_scoped(&target, music::scene::MixScope::Synth);
         let hit = Event {
             glide_ms: 0,
             note: 48,
@@ -168,8 +307,12 @@ mod tests {
             patch_locks: [None; 8],
         };
         let mut block = [[0.0; 2]; BLOCK];
-        voices.render(&mut block, channel, Some(hit), true, false, (0.0, 24));
-        voices.render(
+        play(&mut voices, &mut block, channel, Some(hit), 0.0);
+        let mut live = music::Performance::default();
+        scene.recall(&mut live);
+        channel = live.channels[2];
+        play(
+            &mut voices,
             &mut block,
             channel,
             Some(Event {
@@ -177,26 +320,23 @@ mod tests {
                 gate: 100,
                 ..hit
             }),
-            true,
-            false,
-            (1.0, 24),
+            1.0,
         );
         assert_eq!(voices.gate_ends, [6.0, 13.0]);
-        voices.render(&mut block, channel, None, true, false, (6.0, 24));
+        play(&mut voices, &mut block, channel, None, 6.0);
         assert!(!voices.primary.trigger_high && voices.second.trigger_high);
         channel.retrigger_pitch = true;
-        voices.render(
+        play(
+            &mut voices,
             &mut block,
             channel,
             Some(Event { note: 60, ..hit }),
-            true,
-            false,
-            (7.0, 24),
+            7.0,
         );
         assert!(!voices.second.trigger_high);
-        voices.render(&mut block, channel, None, true, false, (7.1, 24));
+        play(&mut voices, &mut block, channel, None, 7.1);
         assert!(voices.second.trigger_high);
-        voices.render(&mut block, channel, None, true, false, (13.0, 24));
+        play(&mut voices, &mut block, channel, None, 13.0);
         assert!(!voices.second.trigger_high);
 
         // A released upper note is reusable even under lowest-note priority.
@@ -206,8 +346,9 @@ mod tests {
             ratchets: 1,
             ..hit
         };
-        voices.render(&mut block, channel, Some(long), true, false, (14.0, 24));
-        voices.render(
+        play(&mut voices, &mut block, channel, Some(long), 14.0);
+        play(
+            &mut voices,
             &mut block,
             channel,
             Some(Event {
@@ -215,24 +356,21 @@ mod tests {
                 gate: 5,
                 ..long
             }),
-            true,
-            false,
-            (15.0, 24),
+            15.0,
         );
-        voices.render(
+        play(
+            &mut voices,
             &mut block,
             channel,
             Some(Event { note: 64, ..long }),
-            true,
-            false,
-            (20.0, 24),
+            20.0,
         );
         assert_eq!(voices.allocation.pitches, [Some(48), Some(64)]);
     }
 
     #[test]
     fn note_duration_spans_rests_and_preserves_overlapping_voice_deadlines() {
-        let mut voices = InstrumentVoices::new();
+        let mut voices = Plaits::new();
         let mut channel = music::Performance::default().channels[7];
         channel.dual_voice = true;
         let sustained = Event {
@@ -246,7 +384,7 @@ mod tests {
             patch_locks: [None; 8],
         };
         let mut block = [[0.0; 2]; BLOCK];
-        voices.render(&mut block, channel, Some(sustained), true, false, (0.0, 24));
+        play(&mut voices, &mut block, channel, Some(sustained), 0.0);
         let ratchet = Event {
             note: 72,
             duration: 3,
@@ -254,14 +392,14 @@ mod tests {
             gate: 50,
             ..sustained
         };
-        voices.render(&mut block, channel, Some(ratchet), true, false, (24.0, 24));
+        play(&mut voices, &mut block, channel, Some(ratchet), 24.0);
         assert_eq!(voices.gate_ends, [96.0, 42.0]);
         for pulse in [42.0, 48.0, 72.0, 95.9] {
-            voices.render(&mut block, channel, None, true, false, (pulse, 24));
+            play(&mut voices, &mut block, channel, None, pulse);
             assert!(voices.primary.trigger_high);
             assert!(!voices.second.trigger_high);
         }
-        voices.render(&mut block, channel, None, true, false, (96.0, 24));
+        play(&mut voices, &mut block, channel, None, 96.0);
         assert!(!voices.primary.trigger_high);
         let longest = Event {
             duration: 128,
@@ -272,7 +410,7 @@ mod tests {
 
     #[test]
     fn overlapping_notes_keep_their_own_locks_until_voice_reuse() {
-        let mut voices = InstrumentVoices::new();
+        let mut voices = Plaits::new();
         let mut channel = music::Performance::default().channels[2];
         channel.dual_voice = true;
         let mut block = [[0.0; 2]; BLOCK];
@@ -310,23 +448,22 @@ mod tests {
             ],
             ..first
         };
-        voices.render(&mut block, channel, Some(first), true, false, (0.0, 24));
-        voices.render(&mut block, channel, Some(second), true, false, (0.0, 24));
-        voices.render(&mut block, channel, None, true, false, (0.0, 24));
+        play(&mut voices, &mut block, channel, Some(first), 0.0);
+        play(&mut voices, &mut block, channel, Some(second), 0.0);
+        play(&mut voices, &mut block, channel, None, 0.0);
         assert_eq!(voices.primary.velocity, 35);
         assert_eq!(voices.second.velocity, 118);
         assert_eq!(voices.primary.patch_locks, first.patch_locks);
         assert_eq!(voices.second.patch_locks, second.patch_locks);
-        voices.render(
+        play(
+            &mut voices,
             &mut block,
             channel,
             Some(Event {
                 patch_locks: [None; 8],
                 ..first
             }),
-            true,
-            false,
-            (0.0, 24),
+            0.0,
         );
         assert_eq!(voices.primary.patch_locks, [None; 8]);
         assert_eq!(voices.second.patch_locks, second.patch_locks);

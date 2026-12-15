@@ -32,6 +32,8 @@ else
     }
     snapshot flipperdevices/flipctl-slint "$src/packaging/flipctl" \
         LICENSE LICENSES 'third_party/flipctl-fonts/*/LICENSE*' tools/appimage/{bundle.py,AppRun.in,tools.lock}
+    snapshot Ableton/link "$src/packaging/link" include LICENSE.md GNU-GPL-v2.0.md
+    snapshot chriskohlhoff/asio "$src/packaging/asio" include COPYING LICENSE_1_0.txt
     snapshot AppImage/type2-runtime "$src/packaging/type2-runtime"
 fi
 

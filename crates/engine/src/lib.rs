@@ -3,13 +3,14 @@ use music::control_clock;
 pub mod factory_samples;
 mod glide;
 mod mixer;
+pub mod processors;
 mod sampler;
 mod synth;
 pub use sampler::SampleBank;
 
 use mixer::Mixer;
 use music::{Ensemble, Performance, VOICES, sequencing::Clock};
-use synth::Synth;
+pub mod instruments;
 
 use music::control_clock::BLOCK;
 pub use music::control_clock::SAMPLE_RATE;
@@ -48,107 +49,54 @@ impl VoiceAllocation {
     }
 }
 
-/// Two preallocated Plaits instances per instrument.
 struct InstrumentVoices {
-    sampler: sampler::Sampler,
-    primary: Synth,
-    second: Synth,
-    allocation: VoiceAllocation,
-    live_keys: [Option<u8>; 2],
-    gate_ends: [f64; 2],
-    fade_blocks: u8,
+    synthesis: Box<dyn instruments::InstrumentEngine>,
+    sampler: Box<dyn instruments::InstrumentEngine>,
+    sampled: bool,
     channel_release: u8,
     sends: Option<[f32; 2]>,
-    drive: mixer::Drive,
-    filters: [mixer::ChannelFilter; 2],
+    processors: Box<[Box<dyn processors::ChannelProcessor>]>,
 }
 
 impl InstrumentVoices {
-    fn new() -> Self {
+    fn new(
+        engines: instruments::InstrumentFactories,
+        factories: &[processors::ProcessorFactory],
+    ) -> Self {
         Self {
-            sampler: Default::default(),
-            primary: Synth::new(),
-            second: Synth::new(),
-            allocation: Default::default(),
-            live_keys: [None; 2],
-            gate_ends: [f64::INFINITY; 2],
-            fade_blocks: 0,
+            synthesis: (engines.synthesis)(),
+            sampler: (engines.sample)(),
+            sampled: false,
             channel_release: 0,
             sends: None,
-            drive: mixer::Drive::default(),
-            filters: [
-                mixer::ChannelFilter::new(false),
-                mixer::ChannelFilter::new(true),
-            ],
+            processors: factories.iter().map(|create| create()).collect(),
         }
     }
     fn release_live(&mut self, key: Option<u8>) {
-        for (held, end) in self.live_keys.iter().zip(&mut self.gate_ends) {
-            if held.is_some() && (key.is_none() || *held == key) {
-                *end = f64::NEG_INFINITY;
-            }
-        }
+        self.synthesis.release_live(key);
         self.sampler.release_live(key);
+    }
+    fn leave_sample(&mut self) {
+        if self.sampled {
+            self.sampler.deactivate();
+            self.sampled = false;
+        }
     }
     fn render(
         &mut self,
-        mix: &mut [[f32; 2]; BLOCK],
-        channel: music::modulation::Channel,
-        event: Option<music::Event>,
-        running: bool,
-        live_hit: bool,
-        timing: (f64, u64),
+        audio: &mut processors::StereoBlock,
+        input: &instruments::InstrumentBlock<'_>,
     ) -> u8 {
-        let (pulse, step_pulses) = timing;
-        let use_second = channel.dual_voice
-            && event.is_some_and(|e| {
-                for (pitch, end) in self.allocation.pitches.iter_mut().zip(self.gate_ends) {
-                    if pulse >= end {
-                        *pitch = None;
-                    }
-                }
-                self.allocation
-                    .trigger(e.note, channel.retrigger_pitch, channel.voice_steal)
-                    == 1
-            });
-        if let Some(hit) = event {
-            let slot = usize::from(use_second);
-            self.live_keys[slot] = live_hit.then_some(hit.note as u8);
-            self.gate_ends[slot] = if live_hit {
-                f64::INFINITY
-            } else {
-                hit.sounding_pulses(step_pulses)
-                    .map_or(f64::INFINITY, |duration| pulse + duration)
-            };
+        if input.channel.sample_slot != 0 {
+            self.sampled = true;
+            self.sampler.render(audio, input);
+            return 0;
         }
-        let primary = self.primary.render(
-            mix,
-            channel,
-            event.filter(|_| !use_second),
-            running || self.live_keys[0].is_some(),
-            pulse < self.gate_ends[0],
-        );
-        let secondary = if channel.dual_voice {
-            self.fade_blocks = 28;
-            self.second.render(
-                mix,
-                channel,
-                event.filter(|_| use_second),
-                running || self.live_keys[1].is_some(),
-                pulse < self.gate_ends[1],
-            )
-        } else {
-            self.allocation = Default::default();
-            self.live_keys[1] = None;
-            if self.fade_blocks > 0 {
-                // Let the previous second voice finish its gain ramp.
-                self.fade_blocks -= 1;
-                self.second.render(mix, channel, None, false, false)
-            } else {
-                false
-            }
-        };
-        u8::from(primary) + u8::from(secondary)
+        if self.sampled {
+            self.leave_sample();
+            self.synthesis.deactivate();
+        }
+        self.synthesis.render(audio, input)
     }
 }
 
@@ -164,6 +112,8 @@ pub struct Strike {
 pub struct Engine {
     live_strikes: [Option<music::Event>; VOICES],
     live_inputs: [u8; VOICES],
+    pending_keys: [Option<music::midi::Note>; 16],
+    midi_outputs: [u8; VOICES],
     timing: music::external_clock::Timing,
     external_gate_ends: [f64; VOICES],
     external_gates: u8,
@@ -176,6 +126,8 @@ pub struct Engine {
     ensemble: Ensemble,
     clock: Clock,
     scheduled_pulse: Option<u64>,
+    scene_clock: Option<(u32, music::scene::SceneTransport)>,
+    removed_voices: u8,
     repeats: [Option<(music::Event, u64, u64, u64)>; VOICES],
     last_subdivision: [u8; VOICES],
     channel_peaks: [f32; VOICES],
@@ -194,9 +146,31 @@ impl Engine {
     }
 
     pub fn with_samples(seed: u64, samples: std::sync::Arc<SampleBank>) -> Self {
+        Self::with_channel_processors(seed, samples, processors::CHANNEL_PROCESSORS)
+    }
+
+    /// Build an engine with a complete, ordered per-channel effect chain.
+    /// An empty chain sends the unprocessed instrument signal to the mixer.
+    pub fn with_channel_processors(
+        seed: u64,
+        samples: std::sync::Arc<SampleBank>,
+        processors: &[processors::ProcessorFactory],
+    ) -> Self {
+        Self::with_instrument_engines(seed, samples, instruments::INSTRUMENT_ENGINES, processors)
+    }
+
+    /// Build all sound sources and processors for all eight channels before rendering.
+    pub fn with_instrument_engines(
+        seed: u64,
+        samples: std::sync::Arc<SampleBank>,
+        engines: instruments::InstrumentFactories,
+        processors: &[processors::ProcessorFactory],
+    ) -> Self {
         Self {
             live_strikes: [None; VOICES],
             live_inputs: [0; VOICES],
+            pending_keys: [None; 16],
+            midi_outputs: [0; VOICES],
             timing: Default::default(),
             external_gate_ends: [0.; VOICES],
             external_gates: 0,
@@ -205,10 +179,12 @@ impl Engine {
             samples,
             seed,
             restart: 0,
-            synths: std::array::from_fn(|_| InstrumentVoices::new()),
+            synths: std::array::from_fn(|_| InstrumentVoices::new(engines, processors)),
             ensemble: Ensemble::new(seed),
             clock: Clock::new(SAMPLE_RATE),
             scheduled_pulse: None,
+            scene_clock: None,
+            removed_voices: 0,
             repeats: [None; VOICES],
             last_subdivision: [0; VOICES],
             channel_peaks: [0.0; VOICES],
@@ -229,6 +205,7 @@ impl Engine {
             generators: self.ensemble.checkpoint(),
             clock: self.clock.checkpoint(),
             modulation: self.modulation,
+            removed_voices: self.removed_voices,
             repeats: self.repeats,
             last_subdivision: self.last_subdivision,
         }
@@ -245,6 +222,8 @@ impl Engine {
         self.ensemble = ensemble;
         self.seed = saved.generators.seed();
         self.modulation = saved.modulation;
+        self.scene_clock = None;
+        self.removed_voices = saved.removed_voices;
         self.repeats = saved.repeats;
         self.last_subdivision = saved.last_subdivision;
         self.position = BLOCK;
@@ -259,13 +238,9 @@ impl Engine {
         self.external_gates = 0;
         for voices in &mut self.synths {
             voices.release_live(None);
-            voices.sampler = Default::default();
-            voices.allocation = Default::default();
-            for end in &mut voices.gate_ends {
-                if end.is_finite() {
-                    *end = 0.0;
-                }
-            }
+            voices.sampler.reset_transport();
+            voices.sampled = false;
+            voices.synthesis.reset_transport();
         }
     }
 
@@ -282,8 +257,16 @@ impl Engine {
     pub fn voice_activity(&self) -> (u8, u8) {
         (
             self.rendered_plaits,
-            self.synths.iter().map(|v| v.sampler.active_voices()).sum(),
+            self.synths
+                .iter()
+                .map(|v| v.sampler.active_voices())
+                .fold(0, u8::saturating_add),
         )
+    }
+
+    /// Output assignments paired with the latest rendered gates and strikes.
+    pub fn midi_outputs(&self) -> &[u8; VOICES] {
+        &self.midi_outputs
     }
 
     /// Effective bipolar CV control for an active instrument in the rendered block.
@@ -330,10 +313,18 @@ impl Engine {
     pub fn reset_transport(&mut self) {
         self.modulation.restart_transport();
         self.clock = Clock::new(SAMPLE_RATE);
+        self.scene_clock = None;
         self.repeats.fill(None);
         self.last_subdivision.fill(0);
         self.ensemble = Ensemble::new(self.seed);
         self.release_voices();
+    }
+
+    /// Wait for the first evaluated modulation block after loading a scene.
+    /// Its unmodulated base can point to the opposite phrase during recovery.
+    pub fn routed_phrase_target(&self, state: &Performance) -> Option<bool> {
+        let [slot, position, ..] = self.routed_scene_progress;
+        (state.routed_blend?.slot == slot).then_some(position == 100)
     }
 
     pub fn at_block_start(&self) -> bool {
@@ -342,6 +333,34 @@ impl Engine {
 
     pub fn set_clock_timing(&mut self, timing: music::external_clock::Timing) {
         self.timing = timing;
+    }
+
+    fn block_transport(&self, state: &Performance) -> music::scene::SceneTransport {
+        if let Some((restart, timing)) = self.scene_clock
+            && restart == state.restart
+        {
+            return timing;
+        }
+        self.modulation.transport(state)
+    }
+
+    pub fn pending_scene_clock(&self, state: &Performance) -> Option<music::scene::SceneTransport> {
+        self.scene_clock
+            .filter(|(restart, t)| {
+                *restart == state.restart && *t != self.modulation.transport(state)
+            })
+            .map(|(_, t)| t)
+    }
+
+    pub fn set_scene_clock(&mut self, restart: u32, timing: music::scene::SceneTransport) {
+        self.scene_clock = Some((restart, timing));
+    }
+
+    /// Commit the outgoing clock for a pulse that may itself recall new clock settings.
+    pub fn scene_pulse(&mut self, state: &Performance) -> Option<u64> {
+        let pulse = self.upcoming_pulse(state)?;
+        self.scene_clock = Some((state.restart, self.block_transport(state)));
+        Some(pulse)
     }
 
     pub fn upcoming_pulse(&self, state: &Performance) -> Option<u64> {
@@ -353,7 +372,8 @@ impl Engine {
         } else {
             Clock::new(SAMPLE_RATE)
         };
-        clock.schedule_block(BLOCK, state.tempo, true, state.swing, self.timing)
+        let t = self.block_transport(state);
+        clock.schedule_block(BLOCK, t.tempo, true, t.swing, self.timing)
     }
 
     /// The scheduler pulse at the frame just returned, present once per boundary.
@@ -409,6 +429,31 @@ impl Engine {
     }
 
     pub fn route_live_note(&mut self, state: &Performance, note: Option<music::midi::Note>) {
+        if state.routed_blend.is_none() {
+            self.sync_midi_inputs(state);
+        }
+        let Some(note) =
+            note.filter(|n| (1..=16).contains(&n.channel) && n.key < 128 && n.velocity < 128)
+        else {
+            return;
+        };
+        let pending = &mut self.pending_keys[usize::from(note.channel - 1)];
+        if note.velocity > 0 {
+            // Multiple inputs can layer. Each instrument accepts one strike per DSP block.
+            *pending = Some(note);
+        } else {
+            if pending.is_some_and(|key| key.key == note.key) {
+                *pending = None;
+            }
+            for (input, synth) in self.live_inputs.iter().zip(&mut self.synths) {
+                if *input == note.channel {
+                    synth.release_live(Some(note.key));
+                }
+            }
+        }
+    }
+
+    fn sync_midi_inputs(&mut self, state: &Performance) {
         for (index, channel) in state.channels.iter().enumerate() {
             let input = if index < state.active_channels() && channel.midi_channel == 0 {
                 channel.midi_input
@@ -419,14 +464,12 @@ impl Engine {
                 self.synths[index].release_live(None);
                 self.live_inputs[index] = input;
             }
-            if let Some(note) = note.filter(|n| input != 0 && input == n.channel) {
-                self.live_note(index, note.key, note.velocity);
-            }
         }
     }
 
     pub fn release_live_notes(&mut self) {
         self.live_strikes.fill(None);
+        self.pending_keys.fill(None);
         for voices in &mut self.synths {
             voices.release_live(None);
         }
@@ -480,23 +523,30 @@ impl Engine {
         state: &Performance,
         effective: &mut Option<Performance>,
     ) -> [Option<music::Event>; VOICES] {
+        let transport = self.block_transport(state);
+        self.scene_clock = None;
         if state.restart != self.restart {
             self.reset_transport();
             self.restart = state.restart;
         }
-        self.modulation.advance_with_clock(state, self.timing);
+        self.modulation
+            .advance_with_transport(state, self.timing, transport);
         let mut events = [None; VOICES];
-        let pulse =
-            self.clock
-                .schedule_block(BLOCK, state.tempo, state.running, state.swing, self.timing);
+        let pulse = self.clock.schedule_block(
+            BLOCK,
+            transport.tempo,
+            state.running,
+            transport.swing,
+            self.timing,
+        );
         self.scheduled_pulse = pulse;
         self.modulation
             .route_grid_into(state, effective, Some(&self.ensemble), pulse);
         if let Some(pulse) = pulse {
-            self.ensemble
-                .prepare_pulse(pulse, effective.as_ref().unwrap_or(state));
+            let grid = effective.as_ref().unwrap_or(state);
+            self.ensemble.prepare_pulse(pulse, grid);
             self.modulation
-                .latch_steps(&self.ensemble, state.active_channels());
+                .latch_steps(&self.ensemble, grid.active_channels());
         }
         // Sequence position is current at note onset. Note-derived pitch uses the preceding strike.
         self.modulation
@@ -504,6 +554,28 @@ impl Engine {
         let state = effective.as_ref().unwrap_or(state);
         if let Some(pulse) = pulse {
             events = self.ensemble.dispatch_pulse(pulse, state);
+        }
+        let previous = self.removed_voices;
+        let inactive = (0xff_u16 << state.active_channels()) as u8;
+        let removed = state.removed_voices | inactive;
+        self.removed_voices |= removed;
+        if !state.running
+            || pulse.is_some_and(|p| music::scene::RecallTime::Bar.due_pulse(state, 0, p))
+        {
+            self.removed_voices = removed;
+        }
+        for (i, event) in events.iter_mut().enumerate() {
+            let bit = 1 << i;
+            if self.removed_voices & bit != 0 {
+                *event = None;
+                self.repeats[i] = None;
+                if previous & bit == 0 {
+                    let synth = &mut self.synths[i];
+                    synth.synthesis.release_sustained();
+                    synth.sampler.release_sustained();
+                    self.external_gate_ends[i] = 0.;
+                }
+            }
         }
         if !state.running {
             return events;
@@ -576,6 +648,16 @@ impl Engine {
             let [mutes, solos] = self.modulation.scene_switches();
             [blend.slot, state.scene_position, mutes, solos]
         });
+        self.midi_outputs = state.channels.map(|c| c.midi_channel);
+        self.sync_midi_inputs(state);
+        let pending = std::mem::take(&mut self.pending_keys);
+        for (i, input) in self.live_inputs.into_iter().enumerate() {
+            if input != 0
+                && let Some(note) = pending[usize::from(input - 1)]
+            {
+                self.live_note(i, note.key, note.velocity);
+            }
+        }
         self.cv_values = std::array::from_fn(|i| {
             (i < state.active_channels()).then_some(state.channels[i].cv_value)
         });
@@ -584,7 +666,12 @@ impl Engine {
         let mut reverb_bus = [[0.0; 2]; BLOCK];
         let active = state.active_channels();
         let solo_active = state.channels[..active].iter().any(|ch| ch.solo);
-        let live = std::mem::take(&mut self.live_strikes);
+        let mut live = std::mem::take(&mut self.live_strikes);
+        for (i, key) in live.iter_mut().enumerate() {
+            if self.removed_voices & (1 << i) != 0 {
+                *key = None;
+            }
+        }
         // Resolve simultaneous strikes before rendering any channel in this block.
         let mut winners = [None; music::modulation::CHOKE_GROUPS as usize + 1];
         for (index, channel) in state.channels[..active].iter().enumerate() {
@@ -609,12 +696,15 @@ impl Engine {
             let mut channel = state.channels[index];
             if index < active {
                 synth.channel_release = 28;
+            } else if channel.sample_slot != 0 && synth.sampler.active_voices() != 0 {
+                // Keep rendering a retiring sample through its one-shot or release envelope.
+                synth.channel_release = 0;
             } else if synth.channel_release > 0 {
                 synth.channel_release -= 1;
                 channel.mute = true;
             } else {
                 self.external_gate_ends[index] = 0.;
-                synth.sampler.leave();
+                synth.leave_sample();
                 continue;
             }
             channel.mute |= solo_active && !channel.solo;
@@ -651,42 +741,25 @@ impl Engine {
                 self.external_gates |= 1 << index;
             }
             if channel.midi_channel != 0 {
-                synth.primary.silence_until_note();
-                synth.second.silence_until_note();
-                synth.sampler.leave();
-                synth.allocation = Default::default();
-                synth.gate_ends = [f64::INFINITY; 2];
+                synth.synthesis.deactivate();
+                synth.leave_sample();
                 continue;
             }
             let mut signal = [[0.0; 2]; BLOCK];
-            if channel.sample_slot == 0 {
-                if synth.sampler.leave() {
-                    synth.primary.silence_until_note();
-                    synth.second.silence_until_note();
-                    synth.allocation = Default::default();
-                    synth.gate_ends = [f64::INFINITY; 2];
-                }
-                self.rendered_plaits += synth.render(
-                    &mut signal,
-                    channel,
-                    hit,
-                    state.running,
-                    incoming.is_some(),
-                    (pulse, divisions[index]),
-                );
-            } else {
-                synth.sampler.render(
-                    &mut signal,
-                    self.samples.clip(channel.sample_slot).unwrap_or_default(),
-                    channel,
-                    hit,
-                    (pulse, divisions[index]),
-                    (state.running, incoming.is_some()),
-                );
-            }
-            synth.drive.process(&mut signal, channel.drive);
-            for (stage, step) in synth.filters.iter_mut().zip(channel.filters) {
-                stage.process(&mut signal, step);
+            let input = instruments::InstrumentBlock {
+                channel,
+                event: hit,
+                running: state.running,
+                live_hit: incoming.is_some(),
+                pulse,
+                step_pulses: divisions[index],
+                clip: self.samples.clip(channel.sample_slot).unwrap_or_default(),
+            };
+            self.rendered_plaits = self
+                .rendered_plaits
+                .saturating_add(synth.render(&mut signal, &input));
+            for processor in &mut synth.processors {
+                processor.process_block(&mut signal, &channel);
             }
             let targets = [
                 f32::from(channel.delay_send) * 0.01,

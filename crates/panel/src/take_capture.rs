@@ -22,6 +22,7 @@ enum Mark {
     State(Option<music::scene::MixScope>),
     Resume,
     Clock(Timing),
+    SceneClock(music::scene::SceneTransport),
     Note(Note),
     Release,
 }
@@ -105,6 +106,9 @@ impl Capture {
             if ok && (start || producer.timing != Some(timing)) {
                 ok = mark(Mark::Clock(timing));
                 producer.timing = Some(timing);
+            }
+            if ok && let Some(clock) = engine.pending_scene_clock(state) {
+                ok = mark(Mark::SceneClock(clock));
             }
             if ok && edits.release {
                 ok = mark(Mark::Release);
@@ -214,6 +218,7 @@ impl Take {
                                 key: n.key,
                                 velocity: n.velocity,
                             },
+                            Mark::SceneClock(timing) => Command::SceneClock { timing },
                             Mark::Release => Command::ReleaseKeys,
                         };
                         line(
@@ -365,6 +370,7 @@ mod tests {
         let mut recorder = Take::start(path.clone(), capture.clone(), project).unwrap();
         let mut producer = Producer::default();
         let mut expected = Vec::new();
+        let mut clock_change = None;
         for block in 0..2000 {
             let mut edits = BlockEdits::default();
             match block {
@@ -403,6 +409,12 @@ mod tests {
                 }
                 _ => {}
             }
+            if block > 700 && clock_change.is_none() && engine.scene_pulse(&state).is_some() {
+                state.tempo = 57;
+                state.swing = 73;
+                edits.scene = Some(MixScope::Transport);
+                clock_change = Some(block);
+            }
             engine.route_live_note(&state, edits.note);
             let first = engine.frame_observed(&state, |s, e, t| {
                 capture.block(&mut producer, s, e, t, edits)
@@ -420,6 +432,7 @@ mod tests {
             (320, "transport"),
             (510, "state"),
             (630, "scene"),
+            (clock_change.unwrap(), "scene_clock"),
             (2000, "end"),
         ] {
             assert!(data.lines().skip(1).any(|l| {

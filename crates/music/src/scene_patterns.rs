@@ -19,6 +19,8 @@ struct WrittenTrack {
     rate: TrackRate,
     phase_offset: u8,
     use_generator: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generator: Option<crate::scene::Generator>,
 }
 
 impl ScenePatterns {
@@ -29,14 +31,25 @@ impl ScenePatterns {
             length: state.lengths[i],
             rate: state.channels[i].rate,
             phase_offset: state.offsets[i],
+            generator: None,
             use_generator: state.generator_mask & (1 << i) != 0,
         }))
     }
+    pub(crate) fn set_generators(&mut self, generators: [crate::scene::Generator; VOICES]) {
+        for (track, generator) in self.0.iter_mut().zip(generators) {
+            track.generator = Some(generator);
+        }
+    }
+
     pub fn valid(&self) -> bool {
         self.0.iter().all(|track| {
             (1..=crate::pattern::MAX_STEPS as u8).contains(&track.length)
                 && track.phase_offset < 128
                 && track.expression.valid()
+                && track
+                    .generator
+                    .as_ref()
+                    .is_none_or(crate::scene::Generator::valid)
                 && track
                     .notes
                     .iter()
@@ -47,6 +60,9 @@ impl ScenePatterns {
 
     pub fn apply_track(&self, state: &mut Performance, voice: usize) {
         let t = &self.0[voice];
+        if let Some(generator) = t.generator {
+            generator.apply(&mut state.channels[voice]);
+        }
         state.patterns[voice] = t.notes;
         state.expression[voice] = t.expression;
         state.lengths[voice] = t.length;
@@ -75,20 +91,69 @@ impl PatternSwitch {
     /// Idle tracks can adopt their phrase immediately. Running tracks switch on
     /// the first step of a cycle, including their first onset after transport start.
     pub fn advance(&mut self, scene: &ScenePatterns, pulse: u64, state: &mut Performance) -> u8 {
+        let changed = scene.switch_due(self.remaining, pulse, state);
+        self.remaining &= !changed;
+        changed
+    }
+}
+
+/// Tracks already at the selected side keep playing their edited phrase.
+/// Turning back before a boundary cancels just the outstanding switches.
+#[derive(Default)]
+pub struct PhraseBlend {
+    at_target: u8,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoutedPhrases {
+    pub start: std::sync::Arc<ScenePatterns>,
+    pub target: std::sync::Arc<ScenePatterns>,
+    pub target_mask: u8,
+}
+
+impl PhraseBlend {
+    pub fn resume(target_mask: u8) -> Self {
+        Self {
+            at_target: target_mask,
+        }
+    }
+
+    pub fn advance(
+        &mut self,
+        target: bool,
+        scene: &ScenePatterns,
+        pulse: u64,
+        state: &mut Performance,
+    ) -> u8 {
+        let pending = if target {
+            !self.at_target
+        } else {
+            self.at_target
+        };
+        let changed = scene.switch_due(pending, pulse, state);
+        self.at_target ^= changed;
+        changed
+    }
+}
+
+impl ScenePatterns {
+    fn switch_due(&self, pending: u8, pulse: u64, state: &mut Performance) -> u8 {
+        if pending == 0 {
+            return 0;
+        }
         let mut changed = 0;
         for voice in 0..VOICES {
             let bit = 1 << voice;
-            if self.remaining & bit != 0
+            if pending & bit != 0
                 && (!state.running
                     || voice >= state.active_channels()
                     || crate::arrangement::track_step(state, voice, pulse)
                         .is_some_and(|(step, len)| step.is_multiple_of(u64::from(len))))
             {
-                scene.apply_track(state, voice);
+                self.apply_track(state, voice);
                 changed |= bit;
             }
         }
-        self.remaining &= !changed;
         changed
     }
 }

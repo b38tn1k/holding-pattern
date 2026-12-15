@@ -54,6 +54,12 @@ impl View {
                 Param(Swing),
                 Record,
                 Row::MusicalTake,
+                ExportTake,
+                ExportMaster,
+                Row::VoiceActions,
+                Row::GeneratorActions,
+                Row::ArrangementActions,
+                Row::ReferenceScene,
             ],
             Self::Instrument => &[
                 Param(Model),
@@ -66,6 +72,8 @@ impl View {
                 Param(Aux),
                 Param(Pitch),
                 Presets,
+                ImportSound,
+                ExportSound,
                 InstrumentName,
                 Param(Polyphony),
                 Param(VoiceSteal),
@@ -154,6 +162,8 @@ impl View {
                 Param(Master),
                 Record,
                 Row::MusicalTake,
+                ExportTake,
+                ExportMaster,
             ],
             Self::Scenes => &[Recall, Capture, SceneTiming, SceneBars, Row::RoutedScene],
             Self::Project => &[
@@ -176,6 +186,12 @@ impl View {
                 RenderEffects,
                 RenderNote,
                 RenderSlot,
+                #[cfg(feature = "link")]
+                LinkStartup,
+                AudioDiagnostics,
+                SaveProject,
+                ImportProject,
+                ExportProject,
             ],
             Self::All => ROWS,
         }
@@ -252,6 +268,34 @@ impl Controls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documented_panel_routes_reach_the_named_row() {
+        let guide = include_str!("../../../docs/OVERVIEW.md");
+        let (native, _) = guide.split_once("## Browser ensemble editor").unwrap();
+        let mut controls = Controls::default();
+        for text in native.split("**").skip(1).step_by(2) {
+            let mut route = text.split(" → ");
+            let view_name = route.next().unwrap();
+            let Some(row_name) = route.next() else {
+                continue;
+            };
+            let Some(view) = View::ALL.into_iter().find(|v| v.name() == view_name) else {
+                continue;
+            };
+            if row_name == "Ableton Link" && !cfg!(feature = "link") {
+                continue;
+            }
+            controls.open_views();
+            controls.select_view(view as usize);
+            let found = view.rows().iter().any(|_| {
+                let (name, _) = controls.field(0);
+                controls.button(1);
+                name == row_name
+            });
+            assert!(found, "Missing panel route in guide: {text}");
+        }
+    }
 
     #[test]
     fn all_view_rows_are_reachable_and_navigation_preserves_the_performance() {

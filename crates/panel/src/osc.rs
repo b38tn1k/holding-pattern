@@ -39,6 +39,21 @@ fn native_parameter(address: &str) -> Option<(Parameter, usize)> {
     Some((id, voice))
 }
 
+pub const INPUT: crate::input::InputProvider = crate::input::InputProvider {
+    id: "osc",
+    label: "OSC",
+    kind: crate::input::InputKind::Datagram,
+    open: |_, _, status| {
+        crate::input::open_datagram(
+            &INPUT,
+            "PULSE_GARDEN_OSC_LISTEN",
+            "osc-listen.txt",
+            status,
+            |s, c, _, status| poll(s, c, status),
+        )
+    },
+};
+
 pub fn poll(
     socket: &UdpSocket,
     controls: &mut Controls,

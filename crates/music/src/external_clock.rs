@@ -18,6 +18,27 @@ pub struct Position {
 }
 
 impl Position {
+    /// Convert a continuous peer beat into straight 96 PPQN transport time.
+    pub fn from_quarter_beats(beat: f64, bpm: f64) -> Option<Self> {
+        let ticks = beat * (4 * PULSES_PER_STEP) as f64;
+        if !ticks.is_finite()
+            || ticks < 0.0
+            || ticks >= (u64::MAX / 96) as f64
+            || !bpm.is_finite()
+            || bpm <= 0.0
+        {
+            return None;
+        }
+        let denominator = 1_000_000;
+        Some(Self {
+            pulse: ticks as u64,
+            remainder: (ticks.fract() * denominator as f64) as u64,
+            denominator,
+            bpm: bpm.round().clamp(1., 255.) as u8,
+            straight: true,
+        })
+    }
+
     pub fn valid(&self) -> bool {
         (1..=2_880_000).contains(&self.denominator)
             && self.remainder < self.denominator

@@ -1,4 +1,4 @@
-//! Buffer timestamped modular or MIDI clock edges off the audio thread.
+//! Buffer timestamped modular, digital GPIO or MIDI clock edges off the audio thread.
 use concurrent_queue::ConcurrentQueue;
 use midir::{MidiInput, MidiInputConnection, ext::VirtualInput};
 use music::external_clock::{Edge, Follower, Timing};
@@ -16,7 +16,10 @@ use std::{
 pub struct Diagnostics {
     address: OnceLock<(SocketAddr, u8)>,
     midi_port: OnceLock<String>,
+    gpio_ppqn: OnceLock<u8>,
     pub tempo: AtomicU8,
+    pub link_peers: AtomicU64,
+    pub link_bpm: AtomicU64,
     pub setup_error: OnceLock<String>,
     accepted: AtomicU64,
     rejected: AtomicU64,
@@ -27,6 +30,12 @@ pub struct Diagnostics {
 pub struct Report {
     address: Option<(SocketAddr, u8)>,
     midi_port: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpio_ppqn: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link_bpm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link_peers: Option<u64>,
     tempo: Option<u8>,
     setup_error: Option<String>,
     accepted: u64,
@@ -36,14 +45,25 @@ pub struct Report {
 }
 impl Diagnostics {
     pub fn external_tempo(&self) -> Option<u8> {
+        if let Some(bpm) = self.link_tempo() {
+            return Some(bpm.round().clamp(1., 255.) as u8);
+        }
         (self.address.get().is_some() || self.midi_port.get().is_some())
             .then(|| self.tempo.load(Relaxed))
     }
 
+    pub fn link_tempo(&self) -> Option<f64> {
+        let tempo = f64::from_bits(self.link_bpm.load(Relaxed));
+        (tempo > 0.).then_some(tempo)
+    }
+
     pub fn report(&self) -> Report {
         Report {
+            link_bpm: self.link_tempo(),
+            link_peers: self.link_tempo().map(|_| self.link_peers.load(Relaxed)),
             address: self.address.get().copied(),
             midi_port: self.midi_port.get().cloned(),
+            gpio_ppqn: self.gpio_ppqn.get().copied(),
             tempo: std::num::NonZeroU8::new(self.tempo.load(Relaxed)).map(|v| v.get()),
             setup_error: self.setup_error.get().cloned(),
             accepted: self.accepted.load(Relaxed),
@@ -53,6 +73,55 @@ impl Diagnostics {
         }
     }
 }
+pub enum Source {
+    Edges(Input),
+    #[cfg(feature = "link")]
+    Link(crate::link::Session),
+}
+
+impl Source {
+    pub fn configured(diag: Arc<Diagnostics>, _tempo: u8) -> crate::Result<Option<Self>> {
+        use crate::clock_output::setting;
+        match setting("PULSE_GARDEN_LINK", "ableton-link.txt")?
+            .as_deref()
+            .map(str::trim)
+        {
+            None | Some("off") => Input::configured(diag).map(|s| s.map(Self::Edges)),
+            Some("on") => {
+                #[cfg(feature = "link")]
+                {
+                    crate::link::check_clock_source()?;
+                    Ok(Some(Self::Link(crate::link::Session::new(_tempo)?)))
+                }
+                #[cfg(not(feature = "link"))]
+                Err("This build requires the link feature to enable Ableton Link".into())
+            }
+            _ => Err("Ableton Link setting must be on or off".into()),
+        }
+    }
+
+    pub fn begin_buffer(&mut self, _latency: Duration) {
+        #[cfg(feature = "link")]
+        if let Self::Link(link) = self {
+            link.begin_buffer(_latency);
+        }
+    }
+
+    pub fn block(
+        &mut self,
+        state: &music::Performance,
+        _offset: u64,
+        _command: u64,
+        _diag: &Diagnostics,
+    ) -> (Timing, bool) {
+        match self {
+            Self::Edges(input) => input.block(state),
+            #[cfg(feature = "link")]
+            Self::Link(link) => link.block(state, _offset, _command, _diag),
+        }
+    }
+}
+
 pub struct Input {
     queue: Arc<ConcurrentQueue<Edge>>,
     stopped: Arc<AtomicBool>,
@@ -71,6 +140,54 @@ fn decode(buf: &[u8], port: u8) -> Option<Edge> {
         pulse: u64::from_be_bytes(buf[10..18].try_into().ok()?),
     })
 }
+/// A digital clock has levels and sender frames, but no absolute song position.
+struct GpioTicks {
+    stride: u64,
+    high: bool,
+    last_frame: Option<u64>,
+    next_pulse: u64,
+}
+impl GpioTicks {
+    fn new(ppqn: u8) -> crate::Result<Self> {
+        if !music::note_routing::ClockRoute::RESOLUTIONS.contains(&ppqn) {
+            return Err("GPIO clock resolution must be a positive divisor of 96 PPQN".into());
+        }
+        Ok(Self {
+            stride: 4 * music::sequencing::PULSES_PER_STEP / u64::from(ppqn),
+            high: false,
+            last_frame: None,
+            next_pulse: 0,
+        })
+    }
+
+    fn receive(&mut self, bytes: &[u8], line: u8) -> Result<Option<Edge>, ()> {
+        let Some((port, music::control_input::InputValue::Gate(high), Some(frame))) =
+            crate::cv::decode(bytes)
+        else {
+            return Err(());
+        };
+        if port != line {
+            return Err(());
+        }
+        if let Some(previous) = self.last_frame {
+            if frame == 0 && previous > 0 && high {
+                self.high = false;
+                self.next_pulse = 0;
+            } else if frame < previous || (frame == previous && high != self.high) {
+                return Err(());
+            }
+        }
+        self.last_frame = Some(frame);
+        let rising = high && !self.high;
+        self.high = high;
+        Ok(rising.then(|| {
+            let pulse = self.next_pulse;
+            self.next_pulse = self.next_pulse.wrapping_add(self.stride);
+            Edge { frame, pulse }
+        }))
+    }
+}
+
 /// Convert MIDI's 24 clocks per quarter into the engine's sample and pulse units.
 /// Once a missing clock has held playback, resuming must not replay the idle time.
 #[derive(Default)]
@@ -123,7 +240,12 @@ impl Input {
     pub fn configured(diag: Arc<Diagnostics>) -> crate::Result<Option<Self>> {
         let cv = crate::clock_output::setting("PULSE_GARDEN_CV_CLOCK_IN", "cv-clock-in.txt")?;
         let midi = crate::clock_output::setting("PULSE_GARDEN_MIDI_CLOCK_IN", "midi-clock-in.txt")?;
-        if cv.is_none() && midi.is_none() {
+        let gpio = crate::clock_output::setting("PULSE_GARDEN_GPIO_CLOCK_IN", "gpio-clock-in.txt")?;
+        let sources = [&cv, &midi, &gpio].iter().filter(|s| s.is_some()).count();
+        if sources > 1 {
+            return Err("Select one external clock source (MIDI, CV or GPIO)".into());
+        }
+        if sources == 0 {
             return Ok(None);
         }
         let mut input = Self {
@@ -136,9 +258,6 @@ impl Input {
             acquiring: true,
         };
         if let Some(name) = midi {
-            if cv.is_some() {
-                return Err("Select one external clock source (MIDI or CV)".into());
-            }
             let name = name.trim();
             let receiver = MidiInput::new("Holding Pattern clock input")?;
             let queue = input.queue.clone();
@@ -175,13 +294,27 @@ impl Input {
             );
             return Ok(Some(input));
         }
-        let Some(text) = cv else { return Ok(None) };
+        let is_gpio = gpio.is_some();
+        let Some(text) = gpio.or(cv) else {
+            return Ok(None);
+        };
         let mut fields = text.split_whitespace();
         let address: SocketAddr = fields
             .next()
             .ok_or("missing clock listen address")?
             .parse()?;
         let port: u8 = fields.next().ok_or("missing clock input port")?.parse()?;
+        let ppqn = if is_gpio {
+            Some(
+                fields
+                    .next()
+                    .ok_or("missing GPIO clock resolution")?
+                    .parse::<u8>()?,
+            )
+        } else {
+            None
+        };
+        let mut ticks = ppqn.map(GpioTicks::new).transpose()?;
         if !(1..=8).contains(&port) || fields.next().is_some() {
             return Err("Choose a UDP listen address and clock port 1–8".into());
         }
@@ -192,19 +325,34 @@ impl Input {
         let stopped = input.stopped.clone();
         let status = diag.clone();
         std::thread::Builder::new()
-            .name("cv-clock-input".into())
+            .name(
+                if is_gpio {
+                    "gpio-clock-input"
+                } else {
+                    "cv-clock-input"
+                }
+                .into(),
+            )
             .spawn(move || {
                 let mut buf = [0; 19];
                 while !stopped.load(Relaxed) {
                     match socket.recv(&mut buf) {
                         Ok(n) => {
-                            if let Some(edge) = decode(&buf[..n], port) {
-                                status.accepted.fetch_add(1, Relaxed);
-                                if queue.force_push(edge).ok().flatten().is_some() {
-                                    status.dropped.fetch_add(1, Relaxed);
+                            let decoded = match &mut ticks {
+                                Some(ticks) => ticks.receive(&buf[..n], port),
+                                None => decode(&buf[..n], port).map(Some).ok_or(()),
+                            };
+                            match decoded {
+                                Ok(Some(edge)) => {
+                                    status.accepted.fetch_add(1, Relaxed);
+                                    if queue.force_push(edge).ok().flatten().is_some() {
+                                        status.dropped.fetch_add(1, Relaxed);
+                                    }
                                 }
-                            } else {
-                                status.rejected.fetch_add(1, Relaxed);
+                                Ok(None) => {}
+                                Err(()) => {
+                                    status.rejected.fetch_add(1, Relaxed);
+                                }
                             }
                         }
                         Err(e)
@@ -221,6 +369,9 @@ impl Input {
                     }
                 }
             })?;
+        if let Some(ppqn) = ppqn {
+            let _ = diag.gpio_ppqn.set(ppqn);
+        }
         let _ = diag.address.set((bound, port));
         Ok(Some(input))
     }
@@ -247,7 +398,9 @@ impl Input {
                 break;
             };
             if self.last.is_some_and(|last| {
-                (edge.pulse == 0 && last.pulse != 0 && (edge.frame == 0 || edge.frame > last.frame))
+                (edge.pulse == 0
+                    && ((edge.frame == 0 && last != edge)
+                        || (last.pulse != 0 && edge.frame > last.frame)))
                     || (edge.pulse.saturating_sub(last.pulse) > 96
                         || edge.frame.saturating_sub(last.frame) > 2_880_000)
             }) {
@@ -281,6 +434,69 @@ impl Drop for Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_sender_restart_replaces_an_unpaired_first_edge() {
+        let mut input = Input {
+            queue: Arc::new(ConcurrentQueue::bounded(4)),
+            stopped: Default::default(),
+            midi: None,
+            follower: Default::default(),
+            last: None,
+            restart: None,
+            acquiring: true,
+        };
+        let state = music::Performance::default();
+        input
+            .queue
+            .push(Edge {
+                frame: 1_000_000,
+                pulse: 0,
+            })
+            .unwrap();
+        assert!(matches!(input.block(&state), (Timing::Waiting, false)));
+        input.queue.push(Edge { frame: 0, pulse: 0 }).unwrap();
+        input
+            .queue
+            .push(Edge {
+                frame: 6000,
+                pulse: 24,
+            })
+            .unwrap();
+        assert!(matches!(input.block(&state), (Timing::External(_), true)));
+    }
+
+    #[test]
+    fn gpio_clock_counts_only_timestamped_rising_edges_on_the_selected_line() {
+        let mut ticks = GpioTicks::new(4).unwrap();
+        let receive = |t: &mut GpioTicks, line, frame, high| {
+            t.receive(&crate::clock_output::gate_packet(line, frame, high), 3)
+        };
+        assert_eq!(receive(&mut ticks, 3, 70, false), Ok(None));
+        assert_eq!(
+            receive(&mut ticks, 3, 100, true),
+            Ok(Some(Edge {
+                frame: 100,
+                pulse: 0
+            }))
+        );
+        assert_eq!(receive(&mut ticks, 3, 100, true), Ok(None));
+        assert_eq!(receive(&mut ticks, 3, 115, false), Ok(None));
+        assert_eq!(receive(&mut ticks, 3, 105, true), Err(()));
+        assert_eq!(receive(&mut ticks, 2, 5000, true), Err(()));
+        assert_eq!(
+            receive(&mut ticks, 3, 6100, true),
+            Ok(Some(Edge {
+                frame: 6100,
+                pulse: 24
+            }))
+        );
+        assert_eq!(
+            receive(&mut ticks, 3, 0, true),
+            Ok(Some(Edge { frame: 0, pulse: 0 }))
+        );
+        assert_eq!(ticks.receive(b"G\x03\x00\x01", 3), Err(()));
+        assert!(GpioTicks::new(0).is_err() && GpioTicks::new(5).is_err());
+    }
     #[test]
     fn coalesced_midi_timestamps_keep_every_tick_and_rejoin_the_sender() {
         let mut ticks = MidiTicks::default();

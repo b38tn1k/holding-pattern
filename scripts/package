@@ -42,7 +42,9 @@ python3 "$upstream/tools/appimage/bundle.py" stage "$app" "$appdir" \
 docdir="$appdir/usr/share/doc/holding-pattern"
 cp LICENSE "$docdir/HOLDING-PATTERN-COPYING"
 cp docs/*-LICENSE.txt "$docdir/"
-scripts/cargo-local metadata --locked --format-version 1 --filter-platform aarch64-unknown-linux-gnu \
+# The ARM64 tree also contains procedural macros and their native host dependencies.
+# Select the tree below, and look up its source paths in unfiltered metadata.
+scripts/cargo-local metadata --locked --format-version 1 \
     --no-default-features --features flipper > "$work/metadata.json"
 scripts/cargo-local tree --locked --target aarch64-unknown-linux-gnu --edges normal --prefix none \
     --no-default-features --features flipper > "$work/runtime-tree"

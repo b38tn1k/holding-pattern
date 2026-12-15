@@ -6,8 +6,31 @@ use serde::{Deserialize, Serialize};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) async fn options() -> Json<serde_json::Value> {
+    let all_groups = MixScope::GROUPS
+        .into_iter()
+        .reduce(MixScope::union)
+        .unwrap();
+    let scopes = [
+        (all_groups, "All groups".to_owned()),
+        (MixScope::Phrases, "Written phrases".to_owned()),
+        (MixScope::Transport, "Transport".to_owned()),
+        (MixScope::Routing, "MIDI and CV routing".to_owned()),
+    ]
+    .into_iter()
+    .chain(
+        MixScope::OPTIONS
+            .into_iter()
+            .filter(|s| {
+                *s != all_groups
+                    && *s != MixScope::Phrases
+                    && *s != MixScope::Transport
+                    && *s != MixScope::Routing
+            })
+            .map(|s| (s, s.label())),
+    )
+    .collect::<Vec<_>>();
     Json(serde_json::json!({
-        "scopes": MixScope::OPTIONS.into_iter().map(|s| (s,s.label())).collect::<Vec<_>>(),
+        "scopes": scopes,
         "timings": RecallTime::ALL.map(|t| (t,t.name())),
         "max_bars": MAX_RECALL_BARS
     }))
@@ -104,12 +127,7 @@ impl Edit {
         }
         match self.action {
             Action::Capture { scope } => {
-                c.mixer_scenes[i] = Some(MixerScene::capture_scoped(
-                    &c.sound.with_macro_controls(&c.macros, c.assignments, voice),
-                    scope,
-                ));
-                c.scene_patterns[i] = None;
-                c.status = format!("Captured mix {}", self.slot);
+                c.capture_scene(i, scope, voice);
             }
             Action::Copy {
                 destination,

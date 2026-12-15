@@ -384,6 +384,8 @@ pub struct Performance {
         skip_serializing_if = "crate::note_routing::ClockRoute::is_adapter"
     )]
     pub clock_route: crate::note_routing::ClockRoute,
+    #[serde(default, skip_serializing_if = "crate::gpio::Outputs::is_empty")]
+    pub gpio_outputs: crate::gpio::Outputs,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cv_routes: Option<crate::cv_routing::Routes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -430,6 +432,8 @@ pub struct Performance {
     pub patterns: [Option<crate::pattern::Pattern>; VOICES],
     #[serde(default)]
     pub generator_mask: u8,
+    #[serde(default)]
+    pub removed_voices: u8,
     #[serde(default)]
     pub expression: [crate::pattern::StepExpression; VOICES],
     #[serde(default = "default_lengths")]
@@ -489,6 +493,40 @@ impl Performance {
                 .map_or(self.macro_inputs[i], |m| m.value)
         })
     }
+    /// A mixed group freezes together. A fully frozen group resumes together.
+    pub fn freeze_tracks(&mut self, targets: u8) -> bool {
+        let active = self.active_channels();
+        let freeze = self.channels[..active]
+            .iter()
+            .enumerate()
+            .any(|(i, ch)| targets & (1 << i) != 0 && !ch.freeze);
+        for (i, ch) in self.channels[..active].iter_mut().enumerate() {
+            if targets & (1 << i) != 0 {
+                ch.freeze = freeze;
+            }
+        }
+        freeze
+    }
+
+    /// Only generators that consume a mutation request receive one.
+    pub fn regenerate_tracks(&mut self, targets: u8) -> usize {
+        use crate::pattern::PatternSource::{GeneratedPitch, SettlingPitch};
+        let mut count = 0;
+        for i in 0..self.active_channels() {
+            let ch = &self.channels[i];
+            if targets & (1 << i) != 0
+                && !ch.freeze
+                && (self.active_pattern(i).is_none()
+                    || ch.pattern_source.selects_pitch()
+                    || matches!(ch.pattern_source, GeneratedPitch | SettlingPitch))
+            {
+                self.channels[i].mutations = ch.mutations.wrapping_add(1);
+                count += 1;
+            }
+        }
+        count
+    }
+
     pub fn active_pattern(&self, voice: usize) -> Option<&crate::pattern::Pattern> {
         self.patterns[voice]
             .as_ref()
@@ -517,6 +555,7 @@ impl Default for Performance {
             routed_blend: None,
             scene_position: 0,
             clock_route: Default::default(),
+            gpio_outputs: Default::default(),
             cv_routes: None,
             note_routes: None,
             macro_inputs: [0; 2],
@@ -537,6 +576,7 @@ impl Default for Performance {
             progression: Default::default(),
             patterns: [None; VOICES],
             generator_mask: 0,
+            removed_voices: 0,
             expression: Default::default(),
             lengths: default_lengths(),
             offsets: [0; VOICES],
@@ -779,102 +819,16 @@ impl Wave {
         stream: u64,
         gesture: &crate::gesture::Gesture,
     ) -> f64 {
-        // Index the seeded sequence directly so every control rate reaches the same knots.
-        let word_at = |index: u64| {
-            crate::generative::Random(stream.wrapping_add(index.wrapping_mul(0x9e3779b97f4a7c15)))
-                .next_word()
-        };
-        let knot = |index| (word_at(index) >> 32) as f64 * (2.0 / f64::from(u32::MAX)) - 1.0;
-        match self {
-            Self::Off
-            | Self::NotePitch
-            | Self::Velocity
-            | Self::Accent
-            | Self::SequencePosition
-            | Self::Steps
-            | Self::ClockPulse
-            | Self::Function
-            | Self::MacroA
-            | Self::MacroB
-            | Self::ButtonUp
-            | Self::ButtonDown
-            | Self::ButtonLeft
-            | Self::ButtonRight
-            | Self::ButtonBack
-            | Self::ButtonEsc
-            | Self::ButtonView
-            | Self::ButtonPower
-            | Self::ButtonEdit
-            | Self::ButtonRun
-            | Self::ButtonOk
-            | Self::TouchX
-            | Self::TouchY
-            | Self::EnigmaRegister
-            | Self::AnalogTap
-            | Self::GeneratorPitch
-            | Self::CvInput
-            | Self::GateInput
-            | Self::AttackDecay
-            | Self::Adsr => 0.0,
-            Self::Gesture => {
-                f64::from(gesture.value(((phase * 16.0) as usize).min(15))) / 50.0 - 1.0
-            }
-            Self::Sine => (phase * std::f64::consts::TAU).sin(),
-            Self::Sawtooth | Self::BeatPhase | Self::BarPhase => 2.0 * phase - 1.0,
-            Self::SampleHold => knot(cycle),
-            Self::RandomWalk => {
-                // Replace one of eight signs each cycle. Their sum moves one step up,
-                // down, or stays put. Adjacent words reconstruct the walk at any beat.
-                let group = cycle / 8;
-                let mask = (1_u8 << (cycle % 8)) - 1;
-                let previous = word_at(group) as u8;
-                let next = word_at(group + 1) as u8;
-                let signs = (previous & !mask) | (next & mask);
-                f64::from(signs.count_ones()) * 0.25 - 1.0
-            }
-            Self::Chaos => {
-                // Each sixteen-cycle segment has a seed-addressable initial condition.
-                // Connecting adjacent knots also keeps the reseed boundary continuous.
-                let initial = |segment| 0.5 + 0.4 * knot(segment);
-                let logistic = |x: f64| 3.97 * x * (1.0 - x);
-                let step = cycle % 16;
-                let mut x = initial(cycle / 16);
-                for _ in 0..step {
-                    x = logistic(x);
-                }
-                let next = if step == 15 {
-                    initial(cycle.wrapping_add(1) / 16)
-                } else {
-                    logistic(x)
-                };
-                (x + (next - x) * phase) * 2.0 - 1.0
-            }
-            Self::Envelope => {
-                // Independent seed draws set attack length, peak and release end in each cycle.
-                let index = cycle.wrapping_mul(3);
-                let attack = 0.35 + 0.25 * knot(index);
-                let peak = 0.75 + 0.25 * knot(index.wrapping_add(1));
-                let end = 0.86 + 0.14 * knot(index.wrapping_add(2));
-                let level = if phase < attack {
-                    phase / attack
-                } else {
-                    ((end - phase) / (end - attack)).max(0.0)
-                };
-                2.0 * level * peak - 1.0
-            }
-            Self::SmoothRandom => {
-                let start = knot(cycle);
-                let end = knot(cycle.wrapping_add(1));
-                start + (end - start) * phase * phase * (3.0 - 2.0 * phase)
-            }
-            Self::Triangle => 1.0 - 4.0 * (phase - 0.5).abs(),
-            Self::Square => {
-                if phase < 0.5 {
-                    1.0
-                } else {
-                    -1.0
-                }
-            }
+        use crate::control_clock::source::{ModulationSource, PhaseInput};
+        match self.modulation_source() {
+            ModulationSource::Clocked(sample) if !self.uses_points() => sample(PhaseInput {
+                phase,
+                cycle,
+                stream,
+                gesture,
+                steps: &StepMod::default(),
+            }),
+            _ => 0.0,
         }
     }
 }
@@ -940,7 +894,7 @@ impl StepMod {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
-    fn sample(&self, phase: f64, interpolate: bool) -> f64 {
+    pub(crate) fn sample(&self, phase: f64, interpolate: bool) -> f64 {
         let length = usize::from(self.length.clamp(1, 16));
         let position = phase * length as f64;
         let step = (position as usize).min(length - 1);
@@ -1142,10 +1096,16 @@ impl Route {
         if !self.enabled || self.source == Wave::Off {
             return 0;
         }
-        let wave = if self.source.uses_points() {
-            self.steps.sample(phase, self.source == Wave::Function)
-        } else {
-            self.source.sample(phase, cycle, stream, gesture)
+        use crate::control_clock::source::{ModulationSource, PhaseInput};
+        let wave = match self.source.modulation_source() {
+            ModulationSource::Clocked(sample) => sample(PhaseInput {
+                phase,
+                cycle,
+                stream,
+                gesture,
+                steps: &self.steps,
+            }),
+            _ => 0.0,
         };
         self.scale_input(wave)
     }

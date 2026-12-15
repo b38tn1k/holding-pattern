@@ -42,23 +42,40 @@ impl Diagnostics {
         }
     }
 }
+pub const PROVIDER: crate::output::OutputProvider = crate::output::OutputProvider {
+    id: "cv_continuous",
+    label: "Continuous CV",
+    open: |d| Output::configured(&d.cv),
+};
+
+impl crate::output::FrameOutput for Output {
+    fn emit_frame(&mut self, frame: &crate::output::OutputFrame<'_>) {
+        self.emit(frame.number, frame.state, frame.engine);
+    }
+}
+
 pub struct Output {
     driven: u8,
     config: Config,
     sender: Sender,
 }
 impl Output {
-    pub fn configured(diagnostics: &Diagnostics) -> crate::Result<Option<Self>> {
+    pub fn configured(
+        diagnostics: &Diagnostics,
+    ) -> crate::Result<Option<crate::output::Connection>> {
         let Some(text) = crate::clock_output::setting("PULSE_GARDEN_CV_OUT", "cv-out.json")? else {
             return Ok(None);
         };
         let config = Config::parse(&text)?;
-        let sender = Sender::connect(config.address, diagnostics.counters.clone())?;
+        let (sender, worker) = Sender::connect(config.address, diagnostics.counters.clone())?;
         let _ = diagnostics.config.set(config.clone());
-        Ok(Some(Self {
-            config,
-            sender,
-            driven: 0,
+        Ok(Some(crate::output::Connection {
+            sender: Box::new(Self {
+                config,
+                sender,
+                driven: 0,
+            }),
+            worker: Some(worker),
         }))
     }
 

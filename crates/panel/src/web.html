@@ -45,7 +45,8 @@ input[type=number]{width:6em;font-family:monospace}input[type=checkbox]{height:2
 #note-fields input,#macro-fields select,#macro-fields input:not([type=checkbox]){width:100%;min-width:0}
 #macro-fields input[type=text]{background:#242722;border:1px solid var(--line);border-radius:5px;padding:8px}
 #scene-slots,.scene-actions{display:flex;gap:9px;flex-wrap:wrap;align-items:end;margin:14px 0}
-.scene-actions label:not([hidden]){display:grid;gap:4px}
+.scene-actions label:not([hidden]){display:grid;gap:4px;max-width:100%;min-width:0}
+#scene-scope{min-width:0;max-width:100%}
 .diagnostic-list{display:grid;grid-template-columns:minmax(9em,1fr) minmax(6em,1fr);max-width:36em;font-variant-numeric:tabular-nums}
 .diagnostic-list dt,.diagnostic-list dd{margin:0;padding:6px 0;border-bottom:1px solid var(--line)}.diagnostic-list dd{text-align:right;overflow-wrap:anywhere}
 #clock-fields,#mapping-fields{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));border:0;margin:12px 0;padding:0}
@@ -90,6 +91,10 @@ input[type=number]{width:6em;font-family:monospace}input[type=checkbox]{height:2
 <button id="chain-apply">Apply chain</button> <button type="button" id="chain-reload">Reload chain</button>
 </fieldset></form><button id="chain-start">Start on next bar</button> <button id="chain-stop">Stop chain</button>
 <p role="status" id="chain-message"></p></details></section>
+<section id="gpio-outputs" hidden aria-label="GPIO output lines"><h2>GPIO output lines</h2>
+<form id="gpio-output-form"><fieldset id="gpio-output-lines" disabled></fieldset>
+<button id="gpio-output-apply" disabled>Apply outputs</button> <button type="button" id="gpio-output-reload" disabled>Reload outputs</button></form>
+<p id="gpio-output-status" role="status"></p></section>
 <section id="clock-editor" hidden aria-label="Clock output routing"><h2>Clock output routing</h2>
 <form id="clock-form"><fieldset id="clock-fields"><label>Clock source <select id="clock-mode"><option value="adapter">Adapter defaults</option><option value="project">This project</option><option value="off">Off</option></select></label>
 <label>Output port <select id="clock-port"></select></label><label>Pulses per quarter <select id="clock-resolution"></select></label></fieldset>
@@ -116,6 +121,24 @@ input[type=number]{width:6em;font-family:monospace}input[type=checkbox]{height:2
 <div class="scene-actions"><button id="midi-mapping-add">Add mapping</button><button id="midi-mapping-remove">Remove mapping</button></div>
 <form id="midi-mapping-form"><fieldset id="midi-mapping-fields"></fieldset>
 <button id="midi-mapping-apply">Apply mappings</button> <button type="button" id="midi-mapping-reload">Reload mappings</button></form><p id="midi-mapping-status" role="status"></p></section>
+<section id="gpio-mapping-editor" hidden aria-label="GPIO input mappings"><h2>GPIO input mappings</h2>
+<label>Mapping <select id="gpio-mapping-slot"></select></label>
+<div class="scene-actions"><button id="gpio-mapping-add">Add mapping</button><button id="gpio-mapping-remove">Remove mapping</button></div>
+<form id="gpio-mapping-form"><fieldset id="gpio-mapping-fields"></fieldset>
+<button id="gpio-mapping-apply">Apply mappings</button> <button type="button" id="gpio-mapping-reload">Reload mappings</button></form><p id="gpio-mapping-status" role="status"></p>
+<h3>Transport edges</h3><form id="gpio-transport-form"><fieldset id="gpio-transport-fields" disabled>
+<label>Input line <select id="gpio-transport-line"></select></label>
+<label>Rising edge <select id="gpio-rising"></select></label>
+<label>Falling edge <select id="gpio-falling"></select></label></fieldset>
+<button id="gpio-transport-apply" disabled>Apply transport edges</button>
+<button type="button" id="gpio-transport-reload" disabled>Reload transport edges</button></form>
+<p id="gpio-transport-status" role="status"></p><h3>Scene recall</h3><form id="gpio-scene-form"><fieldset id="gpio-scene-fields" disabled>
+<label>Input line <select id="gpio-scene-line"></select></label>
+<label>Rising edge <select id="gpio-scene-rising"></select></label>
+<label>Falling edge <select id="gpio-scene-falling"></select></label></fieldset>
+<button id="gpio-scene-apply" disabled>Apply scene edges</button>
+<button type="button" id="gpio-scene-reload" disabled>Reload scene edges</button></form>
+<p id="gpio-scene-status" role="status"></p></section>
 <section id="osc-mapping-editor" hidden aria-label="OSC address mappings"><h2>OSC address mappings</h2>
 <label>Mapping <select id="osc-mapping-slot"></select></label>
 <div class="scene-actions"><button id="osc-mapping-add">Add mapping</button><button id="osc-mapping-remove">Remove mapping</button></div>
@@ -225,21 +248,26 @@ function showResources(r) {
 function showDiagnostics(s) {
   if(el("diagnostics").hidden)return;
   const inputs=el("receiver-report");
-  if(!inputs.children.length)for(const label of ["OSC","Simulated CV/gate","MIDI"]){
-    const group=node("div"),dl=node("dl");dl.className="diagnostic-list";
-    group.append(node("h3",label),dl);inputs.append(group);
-  }
+  while(inputs.children.length>s.receivers.length)inputs.lastElementChild.remove();
   s.receivers.forEach((v,i)=>{
-    const state=v.setup_error?"Unavailable · "+v.setup_error:v.midi_port?"Listening · "+v.midi_port:v.address?"Listening · "+v.address:"Disabled";
-    if(i===2){renderMeasurements(inputs.children[i].lastChild,[["Receiver",state],["Channel controls",v.accepted-(v.transport_commands??0)],["Note messages",v.note_messages??0],["Transport commands",v.transport_commands??0],["Last transport",v.last_transport??"—"],["Queue drops",v.dropped],["Last event (µs)",v.last_midi_us??"—"]]);return;}
-    renderMeasurements(inputs.children[i].lastChild,[["Receiver",state],["Accepted datagrams",v.accepted],
-      ["Rejected datagrams",v.rejected],["Receive errors",v.receive_errors],
+    let group=inputs.children[i];
+    if(!group){
+      group=node("div");const dl=node("dl");dl.className="diagnostic-list";
+      group.append(node("h3"),dl);inputs.append(group);
+    }
+    group.firstChild.textContent=v.label;
+    const state=v.setup_error?"Unavailable · "+v.setup_error:v.midi_port?"Listening · "+v.midi_port:v.address?"Listening · "+v.address:v.active?"Listening":"Disabled";
+    if(v.kind==="midi"){renderMeasurements(group.lastChild,[["Receiver",state],["Channel controls",v.accepted-(v.transport_commands??0)],["Note messages",v.note_messages??0],["Transport commands",v.transport_commands??0],["Last transport",v.last_transport??"—"],["Queue drops",v.dropped],["Last event (µs)",v.last_midi_us??"—"]]);return;}
+    renderMeasurements(group.lastChild,[["Receiver",state],[v.kind==="datagram"?"Accepted datagrams":"Accepted events",v.accepted],
+      [v.kind==="datagram"?"Rejected datagrams":"Rejected events",v.rejected],["Receive errors",v.receive_errors],
+      ...(v.id==="gpio"?[["Transport commands",v.transport_commands??0],["Last transport",v.last_transport??"—"],["Scene commands",v.scene_commands??0],["Last scene slot",v.last_scene??"—"]]:[]),
       ...(v.last_source_frame===undefined?[]:[["Last sender frame",v.last_source_frame]])]);
   });
   renderMeasurements(el("queue-report"),s.queues.map(q=>[q.name,q.waiting+" / "+q.capacity]));
   const r=s.audio, list=el("stream-report");
   el("audio-status").textContent=r?"Stereo output · "+(r.rate_hz/1000)+" kHz":"Audio output unavailable";
   if(!r){list.replaceChildren();return;}
+  const outputError=id=>r.output_providers.find(p=>p.id===id)?.setup_error;
   const rows=[
     ["Bar and beat",s.transport_position?.join(".")??"Waiting for clock"],
     ["Requested buffer",r.requested_frames==="default"?"Device default":r.requested_frames+" frames"],
@@ -248,15 +276,17 @@ function showDiagnostics(s) {
     ["Callbacks",r.callbacks],["Rendered frames",r.frames],
     ["Mean render time",r.mean_us.toFixed(1)+" µs"],["Maximum render time",r.max_us.toFixed(1)+" µs"],
     ["Average render budget used",r.render_budget_pct.toFixed(2)+"%"],["Over-budget callbacks",r.over_budget],
-    ["CV clock output",clockEditor.description(s)],
+    ["GPIO output",outputError("gpio")??(r.output_providers.find(p=>p.id==="gpio")?.active?"Active":"Disabled")],
+    ["GPIO packets sent / dropped / errors",[r.gpio_output.sent,r.gpio_output.dropped,r.gpio_output.errors].join(" / ")],
+    ["CV clock output",outputError("cv_clock")??clockEditor.description(s)],
     ["MIDI output",r.midi_output.setup_error??r.midi_output.port??"Disabled"],
     ["MIDI note ons / offs",[r.midi_output.note_ons,r.midi_output.note_offs].join(" / ")],
     ["MIDI clocks / dropped batches / errors",[r.midi_output.clocks,r.midi_output.dropped,r.midi_output.errors].join(" / ")],
     ["Clock packets sent / dropped / errors",[r.clock_output.sent,r.clock_output.dropped,r.clock_output.errors].join(" / ")],
-    ["Pitch / trigger output",r.note_output.config?r.note_output.config.address+" · "+(s.note_routes??r.note_output.config.routes).map(m=>"Ch "+m.channel+" → "+m.pitch_port+" / "+m.trigger_port+(m.gate_port?" · gate "+m.gate_port:"")).join(", "):"Off"],
-    ["Clock input",r.clock_input.setup_error??(r.clock_input.midi_port || r.clock_input.address ? (r.clock_input.midi_port ?? r.clock_input.address.join(" · port "))+" · "+(r.clock_input.tempo?r.clock_input.tempo+" BPM":"Waiting") : "Off")],
+    ["Pitch / trigger output",outputError("cv_notes")??(r.note_output.config?r.note_output.config.address+" · "+(s.note_routes??r.note_output.config.routes).map(m=>"Ch "+m.channel+" → "+m.pitch_port+" / "+m.trigger_port+(m.gate_port?" · gate "+m.gate_port:"")).join(", "):"Off")],
+    ["Clock input",r.clock_input.setup_error??(r.clock_input.link_bpm ? "Ableton Link · "+r.clock_input.link_bpm.toFixed(2)+" BPM · "+r.clock_input.link_peers+" peers" : null)??(r.clock_input.midi_port || r.clock_input.address ? (r.clock_input.midi_port ?? (r.clock_input.gpio_ppqn?"GPIO "+r.clock_input.address.join(" · line ")+" · "+r.clock_input.gpio_ppqn+" PPQN":r.clock_input.address.join(" · port ")))+" · "+(r.clock_input.tempo?r.clock_input.tempo+" BPM":"Waiting") : "Off")],
     ["Clock input accepted / rejected / dropped / errors",[r.clock_input.accepted,r.clock_input.rejected,r.clock_input.dropped,r.clock_input.errors].join(" / ")],
-    ["Continuous CV output",r.cv_output.config?r.cv_output.config.address+" · "+(s.cv_routes??r.cv_output.config.routes).length+" routes":"Off"],
+    ["Continuous CV output",outputError("cv_continuous")??(r.cv_output.config?r.cv_output.config.address+" · "+(s.cv_routes??r.cv_output.config.routes).length+" routes":"Off")],
     ["CV packets sent / dropped / errors",[r.cv_output.delivery.sent,r.cv_output.delivery.dropped,r.cv_output.delivery.errors].join(" / ")],
     ["Note packets sent / dropped / errors",[r.note_output.delivery.sent,r.note_output.delivery.dropped,r.note_output.delivery.errors].join(" / ")],
     ["Buffer underruns",r.underruns],["Stream errors",r.errors],
@@ -269,7 +299,7 @@ function renderMeasurements(list,rows){
   rows.forEach(([,v],i)=>{const output=list.children[2*i+1];if(output.textContent!==String(v))output.textContent=v;});
 }
 function windowRender(s) {
-  lastView=s;el("sequence").hidden=el("group").value!=="sequence";sequence(s);routing.show(s);macroEditor.show(s);sceneEditor.show(s);chainEditor.show(s);showDiagnostics(s);mappingEditor.show(s);midiMappingEditor.show(s);oscMappingEditor.show(s);noteEditor.show(s);cvEditor.show(s);clockEditor.show(s);sampleLibrary.show(s);
+  lastView=s;el("sequence").hidden=el("group").value!=="sequence";sequence(s);routing.show(s);macroEditor.show(s);sceneEditor.show(s);chainEditor.show(s);showDiagnostics(s);mappingEditor.show(s);midiMappingEditor.show(s);oscMappingEditor.show(s);gpioMappingEditor.show(s);gpioTransport.show(s);gpioScenes.show(s);noteEditor.show(s);cvEditor.show(s);clockEditor.show(s);gpioOutputs.show(s);sampleLibrary.show(s);
   el("connection").textContent = "Connected";
   el("project").textContent = s.project || "Untitled ensemble";
   const key = JSON.stringify([channel, s.channels]);
@@ -331,7 +361,7 @@ function build() {
   const seq = el("group").value==="sequence";
   el("sequence").hidden=!seq || !lastView;
   const mod=el("group").value==="routing";
-  el("routing").hidden=!mod;const macro=el("group").value==="macros";el("macro-editor").hidden=!macro;const scenes=el("group").value==="scenes";el("scene-editor").hidden=!scenes;const diagnostics=el("group").value==="diagnostics";el("diagnostics").hidden=!diagnostics;const mappings=el("group").value==="input-mappings";el("mapping-editor").hidden=!mappings;const osc=el("group").value==="osc-mappings";el("osc-mapping-editor").hidden=!osc;const midi=el("group").value==="midi-mappings";el("midi-mapping-editor").hidden=!midi;const library=el("group").value==="sample-library";el("sample-library").hidden=!library;const transfer=el("group").value==="project-transfer";el("project-transfer").hidden=!transfer;const cv=el("group").value==="cv-mappings";el("cv-editor").hidden=!cv;const notes=el("group").value==="note-mappings";el("note-editor").hidden=!notes;const clock=el("group").value==="clock-routing";el("clock-editor").hidden=!clock;el("fields").hidden=cv || clock || notes || transfer || seq || mod || macro || scenes || diagnostics || mappings || midi || osc || library;
+  el("routing").hidden=!mod;const macro=el("group").value==="macros";el("macro-editor").hidden=!macro;const scenes=el("group").value==="scenes";el("scene-editor").hidden=!scenes;const diagnostics=el("group").value==="diagnostics";el("diagnostics").hidden=!diagnostics;const mappings=el("group").value==="input-mappings";el("mapping-editor").hidden=!mappings;const gpio=el("group").value==="gpio-mappings";el("gpio-mapping-editor").hidden=!gpio;const osc=el("group").value==="osc-mappings";el("osc-mapping-editor").hidden=!osc;const midi=el("group").value==="midi-mappings";el("midi-mapping-editor").hidden=!midi;const library=el("group").value==="sample-library";el("sample-library").hidden=!library;const transfer=el("group").value==="project-transfer";el("project-transfer").hidden=!transfer;const cv=el("group").value==="cv-mappings";el("cv-editor").hidden=!cv;const notes=el("group").value==="note-mappings";el("note-editor").hidden=!notes;const digital=el("group").value==="gpio-outputs";el("gpio-outputs").hidden=!digital;const clock=el("group").value==="clock-routing";el("clock-editor").hidden=!clock;el("fields").hidden=cv || digital || clock || notes || transfer || seq || mod || macro || scenes || diagnostics || mappings || midi || osc || gpio || library;
   controls = new Map(); const rows = [];
   catalog.forEach((p, i) => {
     if (p.id.split(".")[0] !== el("group").value) return;
@@ -378,9 +408,11 @@ async function refresh() {
       const m=node("option","Performance macros");m.value="macros";el("group").prepend(m);
       const sc=node("option","Scenes");sc.value="scenes";el("group").prepend(sc);
       await clockEditor.load();
+      const digital=node("option","GPIO output lines");digital.value="gpio-outputs";el("group").prepend(digital);
       const clock=node("option","Clock output routing");clock.value="clock-routing";el("group").prepend(clock);
       const cv=node("option","Continuous CV routing");cv.value="cv-mappings";el("group").prepend(cv);
       const outputs=node("option","Pitch and trigger routing");outputs.value="note-mappings";el("group").prepend(outputs);
+      const gpio=node("option","GPIO input mappings");gpio.value="gpio-mappings";el("group").prepend(gpio);
       const osc=node("option","OSC address mappings");osc.value="osc-mappings";el("group").prepend(osc);
       const midi=node("option","MIDI controller mappings");midi.value="midi-mappings";el("group").prepend(midi);
       const input=node("option","CV and gate mappings");input.value="input-mappings";el("group").prepend(input);

@@ -19,6 +19,7 @@ pub mod scene;
 pub mod scene_chain;
 pub mod transform;
 
+pub mod gpio;
 pub mod macros;
 pub mod midi;
 pub mod osc;
@@ -35,6 +36,7 @@ pub mod morph;
 pub mod control_input;
 pub mod cv_routing;
 pub mod external_clock;
+pub mod input_timeline;
 pub mod note_routing;
 
 pub mod control_clock;

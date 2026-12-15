@@ -15,6 +15,9 @@ Thanks to the team at Propellerhead Software for **Figure**. Its play pads let a
 | Enigma shift register adaptation | MIT | Jason Justian (chysn), Beize Maze, copyright 2018. [License](Ornament-Crime-Enigma-LICENSE.txt) | [Hemisphere Suite](https://github.com/Chysn/O_C-HemisphereSuite/tree/893deeb27ecacddad638ff9180f244a411623e35) |
 | FunDSP 0.23.0 | MIT (upstream also offers Apache-2.0) | Sami Perttu and FunDSP contributors | [FunDSP](https://github.com/SamiPerttu/fundsp) |
 | CPAL 0.17.3 | Apache-2.0 | RustAudio CPAL contributors | [CPAL](https://github.com/RustAudio/cpal) |
+| Ableton Link 4.1.1 | GPL-2.0-or-later | Ableton AG, Berlin. Supplies session tempo, beat phase and peer discovery. [License](Ableton-Link-LICENSE.txt) | [Ableton Link](https://github.com/Ableton/link/tree/5ba907ae027a8c2ec8824463e37296dcefc5e9be) |
+| Standalone Asio | BSL-1.0 | Christopher M. Kohlhoff and contributors. Provides networking for the Link SDK. [License](Asio-LICENSE.txt) | [Asio](https://github.com/chriskohlhoff/asio/tree/8806a6803cde7054c3049d3666d3ec36786568c5) |
+| evdev 0.13.2 | MIT (upstream also offers Apache-2.0) | Corey Richardson and the evdev contributors. Reads absolute coordinates and contact reports from the Flipper touchpad. | [Rust evdev](https://github.com/cmr/evdev) |
 | midir 0.11.2 | MIT | Patrick Reisert and the RtMidi contributors. Provides Linux MIDI port discovery and ALSA sequencer connections. | [midir](https://github.com/Boddlnagg/midir) |
 | Hound 3.5.1 | Apache-2.0 | Ruud van Asseldonk and Hound contributors | [Hound](https://github.com/ruuda/hound) |
 

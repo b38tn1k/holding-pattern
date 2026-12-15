@@ -9,6 +9,10 @@ graph = Path(sys.argv[2]).read_text().splitlines()
 destination = Path(sys.argv[3])
 destination.mkdir(parents=True, exist_ok=True)
 selected = {tuple(line.split()[:2]) for line in graph if line.strip()}
+known = {(p["name"], f"v{p['version']}") for p in metadata["packages"]}
+missing = selected - known
+if missing:
+    sys.exit("Missing package metadata for " + ", ".join(" ".join(p) for p in sorted(missing)))
 index = []
 
 for package in sorted(metadata["packages"], key=lambda pkg: (pkg["name"], pkg["version"])):

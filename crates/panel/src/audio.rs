@@ -21,6 +21,50 @@ use crate::controls::QueuedScene;
 
 type Clip = Vec<[f32; 2]>;
 
+pub(crate) struct PhraseRequest {
+    pub id: u64,
+    pub phrases: Arc<music::scene_patterns::ScenePatterns>,
+}
+
+struct LivePhrases {
+    request: PhraseRequest,
+    switch: music::scene_patterns::PatternSwitch,
+    switched: u8,
+}
+
+impl LivePhrases {
+    fn restore_unseen(&self, ack: u8, state: &mut Performance) {
+        for voice in 0..VOICES {
+            if self.switched & !ack & (1 << voice) != 0 {
+                self.request.phrases.apply_track(state, voice);
+            }
+        }
+    }
+
+    fn advance(&mut self, pulse: u64, state: &mut Performance) -> bool {
+        let changed = self.switch.advance(&self.request.phrases, pulse, state);
+        self.switched |= changed;
+        changed != 0
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct BlendBank {
+    pub target_mask: u8,
+    pub id: u64,
+    pub patterns: Arc<music::scene_patterns::PatternSlots>,
+}
+#[derive(Default, Clone, Copy)]
+pub(crate) struct SceneCursor {
+    pub cv_ack: u64,
+    pub link_tempo_command: u64,
+    pub chain_id: u64,
+    pub chain_ack: u64,
+    pub blend_id: u64,
+    pub blend_ack: u64,
+    pub at_target: bool,
+}
+
 pub(crate) struct ChainRequest {
     pub id: u64,
     pub plan: music::scene_chain::ChainPlan,
@@ -82,8 +126,11 @@ struct LiveChain {
 }
 
 pub struct Parameters {
+    pub cv_input: crate::cv_playback::Exchange,
+    link_tempo_command: AtomicU64,
     pub takes: Arc<crate::take_capture::Capture>,
     clock_route: std::sync::atomic::AtomicU16,
+    gpio_outputs: AtomicU64,
     note_routes: [AtomicU64; 4],
     project_note_routes: AtomicBool,
     pub routed_scene_progress: AtomicU32,
@@ -94,10 +141,18 @@ pub struct Parameters {
     project_cv_routes: AtomicBool,
     pub resume: concurrent_queue::ConcurrentQueue<(u32, music::playback::PlaybackCheckpoint)>,
     playback: concurrent_queue::ConcurrentQueue<(u32, music::playback::PlaybackCheckpoint)>,
+    phrase_request: concurrent_queue::ConcurrentQueue<PhraseRequest>,
+    phrase_progress: concurrent_queue::ConcurrentQueue<(u64, u8)>,
+    held_phrases: std::sync::Mutex<Vec<Arc<music::scene_patterns::ScenePatterns>>>,
     pub chain_request: concurrent_queue::ConcurrentQueue<ChainRequest>,
     pub chain_progress: concurrent_queue::ConcurrentQueue<ChainUpdate>,
     chain_id: AtomicU64,
     chain_ack: AtomicU64,
+    blend_id: AtomicU64,
+    blend_ack: AtomicU64,
+    blend_target: AtomicBool,
+    blend_request: concurrent_queue::ConcurrentQueue<BlendBank>,
+    blend_progress: concurrent_queue::ConcurrentQueue<(u64, PatternProgress)>,
     held_patterns: std::sync::Mutex<Vec<Arc<music::scene_patterns::PatternSlots>>>,
     pub sweep_request: concurrent_queue::ConcurrentQueue<Option<music::morph::Sweep>>,
     pub sweep_progress: AtomicU64,
@@ -162,6 +217,8 @@ pub struct Parameters {
 impl Parameters {
     pub fn new(state: Performance) -> Self {
         let parameters = Self {
+            cv_input: Default::default(),
+            link_tempo_command: 0.into(),
             takes: Default::default(),
             note_routes: Default::default(),
             project_note_routes: false.into(),
@@ -172,12 +229,21 @@ impl Parameters {
             cv_routes: Default::default(),
             project_cv_routes: false.into(),
             clock_route: 0.into(),
+            gpio_outputs: state.gpio_outputs.pack().into(),
             resume: concurrent_queue::ConcurrentQueue::bounded(1),
             playback: concurrent_queue::ConcurrentQueue::bounded(1),
+            phrase_request: concurrent_queue::ConcurrentQueue::bounded(1),
+            phrase_progress: concurrent_queue::ConcurrentQueue::bounded(1),
+            held_phrases: Default::default(),
             chain_request: concurrent_queue::ConcurrentQueue::bounded(1),
             chain_progress: concurrent_queue::ConcurrentQueue::bounded(1),
             chain_id: 0.into(),
             chain_ack: 0.into(),
+            blend_id: 0.into(),
+            blend_ack: 0.into(),
+            blend_target: false.into(),
+            blend_request: concurrent_queue::ConcurrentQueue::bounded(1),
+            blend_progress: concurrent_queue::ConcurrentQueue::bounded(1),
             held_patterns: Default::default(),
             sweep_request: concurrent_queue::ConcurrentQueue::bounded(1),
             sweep_progress: 0.into(),
@@ -239,17 +305,55 @@ impl Parameters {
             rendered_revision: AtomicU64::new(0),
             words: array::from_fn(|_| AtomicU64::new(0)),
         };
-        parameters.publish(state, None, (0, 0));
+        parameters.publish(state, None, Default::default());
         parameters
     }
 
-    pub(crate) fn stage_chain(&self, request: ChainRequest) {
+    pub(crate) fn observe_phrases(&self, controls: &mut crate::controls::Controls) -> bool {
+        let blend = self
+            .blend_progress
+            .pop()
+            .is_ok_and(|(id, p)| controls.receive_blend_phrases(id, p));
+        let recall = self
+            .phrase_progress
+            .pop()
+            .is_ok_and(|(id, m)| controls.receive_phrases(id, m));
+        if blend || recall {
+            self.publish(
+                controls.audio_state(),
+                controls.queued_scene,
+                controls.scene_cursor(),
+            );
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn stage_phrases(&self, request: PhraseRequest) {
+        let mut held = self.held_phrases.lock().expect("UI recall phrases");
+        held.retain(|p| Arc::strong_count(p) > 1 && !Arc::ptr_eq(p, &request.phrases));
+        held.push(request.phrases.clone());
+        let _ = self.phrase_request.force_push(request);
+    }
+
+    pub(crate) fn stage_blend(&self, request: BlendBank) {
+        self.hold_bank(&request.patterns);
+        let _ = self.blend_request.force_push(request);
+    }
+
+    pub(crate) fn stage_chain(&self, request: ChainRequest) -> crate::Result {
+        crate::sample_import::prepare_slots(&self.samples, request.plan.sample_slots(), None)?;
+        self.hold_bank(&request.patterns);
+        let _ = self.chain_request.force_push(request);
+        Ok(())
+    }
+
+    fn hold_bank(&self, bank: &Arc<music::scene_patterns::PatternSlots>) {
         // The UI holds a final reference to each published bank; replacing a
         // staged or active chain cannot free heap storage on the audio thread.
         let mut held = self.held_patterns.lock().expect("UI pattern bank");
         held.retain(|bank| Arc::strong_count(bank) > 1);
-        held.push(request.patterns.clone());
-        let _ = self.chain_request.force_push(request);
+        held.push(bank.clone());
     }
 
     pub fn sample_bank(&self) -> Arc<engine::SampleBank> {
@@ -286,9 +390,16 @@ impl Parameters {
         &self,
         state: Performance,
         queued: Option<QueuedScene>,
-        chain: (u64, u64),
+        cursor: SceneCursor,
     ) -> Option<String> {
         let error = crate::sample_import::prepare(&self.samples, &state)
+            .and_then(|_| {
+                crate::sample_import::prepare_slots(
+                    &self.samples,
+                    queued.iter().flat_map(|q| q.scene.sample_slots()),
+                    None,
+                )
+            })
             .err()
             .map(|e| e.to_string());
         self.revision.fetch_add(1, SeqCst);
@@ -302,6 +413,7 @@ impl Parameters {
                 }
             }
         }
+        self.gpio_outputs.store(state.gpio_outputs.pack(), SeqCst);
         self.clock_route.store(state.clock_route.pack(), SeqCst);
         self.project_note_routes
             .store(state.note_routes.is_some(), SeqCst);
@@ -323,12 +435,29 @@ impl Parameters {
                 slot.store(word, SeqCst);
             }
         }
-        self.chain_id.store(chain.0, SeqCst);
-        self.chain_ack.store(chain.1, SeqCst);
+        self.chain_id.store(cursor.chain_id, SeqCst);
+        self.blend_id.store(cursor.blend_id, SeqCst);
+        self.blend_ack.store(cursor.blend_ack, SeqCst);
+        self.blend_target.store(cursor.at_target, SeqCst);
+        self.cv_input.published.store(cursor.cv_ack, SeqCst);
+        if cursor.link_tempo_command != 0 {
+            self.link_tempo_command
+                .store(cursor.link_tempo_command, SeqCst);
+        }
+        self.chain_ack.store(cursor.chain_ack, SeqCst);
         self.scene_id.store(queued.map_or(0, |q| q.id), SeqCst);
         if let Some(q) = queued {
             self.scene_clock.store(
-                u64::from_le_bytes([q.timing as u8, q.voice as u8, q.boundaries, 0, 0, 0, 0, 0]),
+                u64::from_le_bytes([
+                    q.timing as u8,
+                    q.voice as u8,
+                    q.boundaries,
+                    u8::from(q.phrase_ack.is_some()),
+                    q.phrase_ack.unwrap_or(0),
+                    u8::from(q.mix_ack),
+                    0,
+                    0,
+                ]),
                 SeqCst,
             );
             for (slot, word) in self.scene_words.iter().zip(q.scene.pack()) {
@@ -350,7 +479,7 @@ impl Parameters {
                 state.key_boundary as u8,
                 state.key.custom.bits().to_le_bytes()[0],
                 state.key.custom.bits().to_le_bytes()[1],
-                0,
+                state.removed_voices,
                 state.channel_count,
                 state.generator_mask,
             ]),
@@ -570,16 +699,18 @@ impl Parameters {
         self.touch_xy.store(u16::from_le_bytes(position), SeqCst);
     }
 
-    pub fn button_input(&self, code: i32, down: bool, pointer: bool) {
+    /// Update one input source and report whether that source already held the button.
+    pub fn button_input(&self, code: i32, down: bool, pointer: bool) -> bool {
         if !(0..12).contains(&code) || code == 10 {
-            return;
+            return false;
         }
         let mask = 1u32 << (code + if pointer { 16 } else { 0 });
-        if down {
-            self.button_inputs.fetch_or(mask, SeqCst);
+        let previous = if down {
+            self.button_inputs.fetch_or(mask, SeqCst)
         } else {
-            self.button_inputs.fetch_and(!mask, SeqCst);
-        }
+            self.button_inputs.fetch_and(!mask, SeqCst)
+        };
+        previous & mask != 0
     }
 
     pub fn release_buttons(&self) {
@@ -597,7 +728,7 @@ impl Parameters {
         revision: &mut u64,
         state: &mut Performance,
         pending: &mut Option<QueuedScene>,
-        chain_cursor: &mut (u64, u64),
+        cursor: &mut SceneCursor,
     ) {
         state.held_buttons = self.held_buttons();
         state.cv_millivolts = array::from_fn(|i| self.cv_mv[i].load(SeqCst));
@@ -630,7 +761,7 @@ impl Parameters {
             boundary,
             low,
             high,
-            _,
+            removed_voices,
             channel_count,
             generator_mask,
         ] = self.harmony[0].load(SeqCst).to_le_bytes();
@@ -810,6 +941,7 @@ impl Parameters {
         let blend_words = (blend_slot != 0).then(|| {
             array::from_fn::<_, 2, _>(|i| array::from_fn(|j| self.blend_words[i][j].load(SeqCst)))
         });
+        let gpio_outputs = music::gpio::Outputs::unpack(self.gpio_outputs.load(SeqCst));
         let clock_route = music::note_routing::ClockRoute::unpack(self.clock_route.load(SeqCst));
         let note_words = self
             .project_note_routes
@@ -819,20 +951,31 @@ impl Parameters {
             .project_cv_routes
             .load(SeqCst)
             .then(|| array::from_fn(|i| array::from_fn(|j| self.cv_routes[i][j].load(SeqCst))));
-        let new_chain = (self.chain_id.load(SeqCst), self.chain_ack.load(SeqCst));
+        let new_cursor = SceneCursor {
+            link_tempo_command: self.link_tempo_command.load(SeqCst),
+            cv_ack: self.cv_input.published.load(SeqCst),
+            chain_id: self.chain_id.load(SeqCst),
+            chain_ack: self.chain_ack.load(SeqCst),
+            blend_id: self.blend_id.load(SeqCst),
+            blend_ack: self.blend_ack.load(SeqCst),
+            at_target: self.blend_target.load(SeqCst),
+        };
         let id = self.scene_id.load(SeqCst);
-        let [timing, voice, boundaries, ..] = self.scene_clock.load(SeqCst).to_le_bytes();
+        let [timing, voice, boundaries, phrases, ack, mix_ack, ..] =
+            self.scene_clock.load(SeqCst).to_le_bytes();
         let queued = (id != 0).then(|| QueuedScene {
             id,
             timing: music::scene::RecallTime::ALL[timing as usize],
             voice: usize::from(voice),
             boundaries,
+            phrase_ack: (phrases != 0).then_some(ack),
+            mix_ack: mix_ack != 0,
             scene: music::scene::MixerScene::unpack(std::array::from_fn(|i| {
                 self.scene_words[i].load(SeqCst)
             })),
         });
         if start == self.revision.load(SeqCst) {
-            *chain_cursor = new_chain;
+            *cursor = new_cursor;
             *pending = queued;
             *state = Performance {
                 scene_position,
@@ -842,6 +985,7 @@ impl Parameters {
                     slot: blend_slot,
                 }),
                 clock_route,
+                gpio_outputs,
                 cv_routes: cv_words.map(music::cv_routing::Routes::unpack),
                 note_routes: note_words.map(music::note_routing::Routes::unpack),
                 channel_count,
@@ -888,6 +1032,7 @@ impl Parameters {
                 reverb,
                 running: running != 0,
                 patterns,
+                removed_voices,
                 generator_mask,
                 channels,
             };
@@ -957,16 +1102,15 @@ pub struct Stats {
     underruns: AtomicU64,
     errors: AtomicU64,
     engine_activity: AtomicU32,
-    clock_output: crate::clock_output::Counters,
+    outputs: crate::output::Diagnostics,
     clock_input: Arc<crate::clock_input::Diagnostics>,
-    cv_output: crate::cv_output::Diagnostics,
-    note_output: crate::note_output::Diagnostics,
-    midi_output: Arc<crate::midi_output::Diagnostics>,
 }
 
 #[derive(serde::Serialize)]
 pub struct StreamReport {
+    output_providers: Vec<crate::output::ProviderReport>,
     clock_output: crate::clock_output::Report,
+    gpio_output: crate::clock_output::Report,
     clock_input: crate::clock_input::Report,
     cv_output: crate::cv_output::Report,
     note_output: crate::note_output::Report,
@@ -988,7 +1132,36 @@ pub struct StreamReport {
     errors: u64,
 }
 
+impl StreamReport {
+    pub fn panel_diagnostics(&self) -> [String; 3] {
+        if self.callbacks == 0 {
+            return ["Waiting".into(), "—".into(), "—".into()];
+        }
+        let [min, max] = self.observed_frames;
+        let buffer = if min == max {
+            format!("{min} frames")
+        } else {
+            format!("{min}–{max} frames")
+        };
+        [
+            buffer,
+            format!(
+                "{:.2} / {:.2} ms",
+                self.mean_us / 1000.,
+                self.max_us / 1000.
+            ),
+            format!("{} / {}", self.underruns, self.over_budget),
+        ]
+    }
+}
+
 impl Stats {
+    pub fn link_tempo(&self) -> Option<u8> {
+        self.clock_input
+            .link_tempo()
+            .map(|v| v.round().clamp(50., 200.) as u8)
+    }
+
     pub fn external_tempo(&self) -> Option<u8> {
         self.clock_input.external_tempo()
     }
@@ -1007,11 +1180,13 @@ impl Stats {
             .load(std::sync::atomic::Ordering::Relaxed)
             .to_le_bytes();
         StreamReport {
-            clock_output: self.clock_output.report(),
+            output_providers: self.outputs.providers.get().cloned().unwrap_or_default(),
+            clock_output: self.outputs.clock.report(),
+            gpio_output: self.outputs.gpio.report(),
             clock_input: self.clock_input.report(),
-            cv_output: self.cv_output.report(),
-            note_output: self.note_output.report(),
-            midi_output: self.midi_output.report(),
+            cv_output: self.outputs.cv.report(),
+            note_output: self.outputs.notes.report(),
+            midi_output: self.outputs.midi.report(),
             plaits_voices,
             sample_voices,
             active_routes,
@@ -1053,10 +1228,10 @@ impl Stats {
     }
 }
 
-/// Field order closes the producer stream before joining its MIDI worker.
+/// Field order closes the producer stream before joining its output workers.
 pub struct Playback {
     _stream: Stream,
-    _worker: Option<crate::midi_output::Worker>,
+    _workers: crate::output::Workers,
 }
 
 pub fn start(
@@ -1108,7 +1283,7 @@ pub fn start(
     if let Some(frames) = buffer.frames() {
         config.buffer_size = cpal::BufferSize::Fixed(frames);
     }
-    let (midi, worker) = crate::midi_output::Output::configured(stats.midi_output.clone()).unzip();
+    let (outputs, workers) = crate::output::open(crate::output::OUTPUT_PROVIDERS, &stats.outputs);
     let stream = match format {
         SampleFormat::F32 => build::<f32>(
             &device,
@@ -1117,7 +1292,7 @@ pub fn start(
             parameters,
             stats.clone(),
             capture,
-            midi,
+            outputs,
         )?,
         SampleFormat::I16 => build::<i16>(
             &device,
@@ -1126,7 +1301,7 @@ pub fn start(
             parameters,
             stats.clone(),
             capture,
-            midi,
+            outputs,
         )?,
         SampleFormat::I32 => build::<i32>(
             &device,
@@ -1135,7 +1310,7 @@ pub fn start(
             parameters,
             stats.clone(),
             capture,
-            midi,
+            outputs,
         )?,
         SampleFormat::U16 => build::<u16>(
             &device,
@@ -1144,7 +1319,7 @@ pub fn start(
             parameters,
             stats.clone(),
             capture,
-            midi,
+            outputs,
         )?,
         _ => unreachable!(),
     };
@@ -1152,7 +1327,7 @@ pub fn start(
     Ok((
         Playback {
             _stream: stream,
-            _worker: worker,
+            _workers: workers,
         },
         stats,
     ))
@@ -1170,11 +1345,11 @@ fn advance_fade(
         return false;
     }
     let active = fade.get_or_insert_with(|| {
-        music::scene::SceneFade::start(
+        music::scene::SceneFade::start_for_scene(
             request.id,
             pulse,
             request.boundaries,
-            request.scene.scope,
+            &request.scene,
             state,
         )
     });
@@ -1193,33 +1368,22 @@ fn build<T: SizedSample + FromSample<f32>>(
     parameters: Arc<Parameters>,
     stats: Arc<Stats>,
     capture: Arc<crate::recording::Capture>,
-    mut midi: Option<crate::midi_output::Output>,
+    mut outputs: crate::output::Outputs,
 ) -> Result<Stream, cpal::BuildStreamError> {
-    let mut clock_input = crate::clock_input::Input::configured(stats.clock_input.clone())
-        .unwrap_or_else(|e| {
-            let _ = stats.clock_input.setup_error.set(e.to_string());
-            eprintln!("CV clock input: {e}");
-            None
-        });
-    let clock_output = crate::clock_output::Output::configured(stats.clock_output.clone())
-        .unwrap_or_else(|e| {
-            eprintln!("CV clock output: {e}");
-            None
-        });
-    let mut note_output = crate::note_output::Output::configured(&stats.note_output)
-        .unwrap_or_else(|e| {
-            eprintln!("CV note output: {e}");
-            None
-        });
-    let mut cv_output =
-        crate::cv_output::Output::configured(&stats.cv_output).unwrap_or_else(|e| {
-            eprintln!("Continuous CV output: {e}");
-            None
-        });
+    let mut clock_input = crate::clock_input::Source::configured(
+        stats.clock_input.clone(),
+        parameters.words[0].load(SeqCst) as u8,
+    )
+    .unwrap_or_else(|e| {
+        let _ = stats.clock_input.setup_error.set(e.to_string());
+        eprintln!("External clock input: {e}");
+        None
+    });
     let mut take_producer = crate::take_capture::Producer::default();
     let mut take_resume = false;
     let mut note_generation = 0;
     let mut frame_number = 0u64;
+    let mut cv_playback = crate::cv_playback::Playback::default();
     let mut engine = Engine::with_samples(seed, parameters.samples.clone());
     let mut state = Performance {
         seed,
@@ -1229,8 +1393,12 @@ fn build<T: SizedSample + FromSample<f32>>(
     let mut queued = None;
     let mut applied = 0;
     let mut fade: Option<music::scene::SceneFade> = None;
-    let mut chain_cursor = (0, 0);
+    let mut cursor = SceneCursor::default();
+    let mut blend_bank = None;
+    let mut blend_switch = music::scene_patterns::PhraseBlend::default();
+    let mut blend_progress = PatternProgress::default();
     let mut staged_chain = None;
+    let mut phrases: Option<LivePhrases> = None;
     let mut resume = None;
     let mut chain: Option<LiveChain> = None;
     let mut countdown = music::scene::RecallCountdown::default();
@@ -1248,10 +1416,40 @@ fn build<T: SizedSample + FromSample<f32>>(
                     .playback
                     .duration_since(&timestamp.callback)
                     .unwrap_or_default();
+            if let Some(input) = &mut clock_input {
+                input.begin_buffer(playback.duration_since(start));
+            }
             parameters.update_preview(&mut preview, &mut preview_position);
             let old_revision = revision;
-            parameters.read(&mut revision, &mut state, &mut queued, &mut chain_cursor);
-            let (chain_id, chain_ack) = chain_cursor;
+            parameters.read(&mut revision, &mut state, &mut queued, &mut cursor);
+            if revision != old_revision {
+                cv_playback.snapshot(&parameters.cv_input, &mut state, cursor.cv_ack);
+            }
+            if let Ok(request) = parameters.phrase_request.pop() {
+                phrases = Some(LivePhrases {
+                    request,
+                    switch: music::scene_patterns::PatternSwitch::begin(),
+                    switched: 0,
+                });
+            }
+            let SceneCursor {
+                chain_id,
+                chain_ack,
+                ..
+            } = cursor;
+            if let Ok(bank) = parameters.blend_request.pop() {
+                blend_switch = music::scene_patterns::PhraseBlend::resume(bank.target_mask);
+                blend_bank = Some(bank);
+                blend_progress = Default::default();
+            }
+            let blend = blend_bank
+                .as_ref()
+                .filter(|bank| bank.id == cursor.blend_id);
+            if old_revision != revision
+                && let Some(bank) = blend
+            {
+                blend_progress.apply_since(cursor.blend_ack, &bank.patterns, &mut state);
+            }
             if let Ok(request) = parameters.chain_request.pop() {
                 staged_chain = Some(request);
             }
@@ -1288,8 +1486,19 @@ fn build<T: SizedSample + FromSample<f32>>(
             if let Some(q) = queued
                 && q.id == applied
             {
-                q.scene.recall(&mut state);
-                queued = None;
+                if old_revision != revision && !q.mix_ack {
+                    q.scene.recall(&mut state);
+                }
+                if let Some(ack) = q.phrase_ack {
+                    if old_revision != revision
+                        && let Some(p) = &phrases
+                        && p.request.id == q.id
+                    {
+                        p.restore_unseen(ack, &mut state);
+                    }
+                } else {
+                    queued = None;
+                }
             }
             engine.set_seed(state.seed);
             if let Ok(request) = parameters.resume.pop() {
@@ -1313,10 +1522,18 @@ fn build<T: SizedSample + FromSample<f32>>(
                 let mut samples = [0i16; PACKET_FRAMES * 2];
                 for (i, frame) in chunk.chunks_exact_mut(2).enumerate() {
                     let mut scene_scope = None;
+                    if engine.at_block_start() {
+                        cv_playback.block(&parameters, &mut state, frame_number);
+                    }
                     if let Some(input) = &mut clock_input
                         && engine.at_block_start()
                     {
-                        let (timing, reacquired) = input.block(&state);
+                        let (timing, reacquired) = input.block(
+                            &state,
+                            frame_number - first_frame,
+                            cursor.link_tempo_command,
+                            &stats.clock_input,
+                        );
                         if reacquired {
                             engine.reset_transport();
                             take_resume = true;
@@ -1333,13 +1550,17 @@ fn build<T: SizedSample + FromSample<f32>>(
                         engine.set_clock_timing(timing);
                     }
                     if let Some(q) = queued
-                        && let Some(pulse) = engine.upcoming_pulse(&state)
+                        && q.id != applied
+                        && (q.phrase_ack.is_none()
+                            || phrases.as_ref().is_some_and(|p| p.request.id == q.id))
+                        && let Some(pulse) = engine.scene_pulse(&state)
                     {
                         let previous_fade = fade.as_ref().map(|f| f.percent);
                         let done = if q.timing == music::scene::RecallTime::Fade {
                             advance_fade(&mut fade, q, pulse, &mut state, &parameters)
                         } else {
-                            q.timing.due_pulse(&state, q.voice, pulse)
+                            (q.timing == music::scene::RecallTime::Immediate
+                                || q.timing.due_pulse(&state, q.voice, pulse))
                                 && countdown.at_boundary(q.id, q.boundaries)
                         };
                         if done || fade.as_ref().map(|f| f.percent) != previous_fade {
@@ -1348,14 +1569,57 @@ fn build<T: SizedSample + FromSample<f32>>(
                         if done {
                             q.scene.recall(&mut state);
                             applied = q.id;
-                            parameters.recalled.store(applied, SeqCst);
-                            queued = None;
+                            if q.phrase_ack.is_some() {
+                                let _ = parameters.phrase_progress.force_push((applied, 0));
+                            } else {
+                                parameters.recalled.store(applied, SeqCst);
+                                queued = None;
+                            }
                             fade = None;
+                        }
+                    }
+                    if let Some(q) = queued
+                        && q.id == applied
+                        && let Some(p) = &mut phrases
+                        && p.request.id == applied
+                        && p.switch.pending()
+                        && engine.at_block_start()
+                        && let Some(pulse) = if state.running {
+                            engine.scene_pulse(&state)
+                        } else {
+                            Some(0)
+                        }
+                        && p.advance(pulse, &mut state)
+                    {
+                        let _ = parameters.phrase_progress.force_push((applied, p.switched));
+                    }
+                    if let Some(bank) = blend
+                        && engine.at_block_start()
+                        && let Some(pulse) = if state.running {
+                            engine.scene_pulse(&state)
+                        } else {
+                            Some(0)
+                        }
+                        && let Some(at_target) = if state.routed_blend.is_some() {
+                            engine.routed_phrase_target(&state)
+                        } else {
+                            Some(cursor.at_target)
+                        }
+                    {
+                        let side = usize::from(at_target);
+                        if let Some(scene) = &bank.patterns[side] {
+                            let mask = blend_switch.advance(at_target, scene, pulse, &mut state);
+                            if mask != 0 {
+                                blend_progress.switched(mask, side);
+                                let _ = parameters
+                                    .blend_progress
+                                    .force_push((bank.id, blend_progress));
+                            }
                         }
                     }
                     if let Some(active) = &mut chain
                         && !active.player.finished()
-                        && let Some(pulse) = engine.upcoming_pulse(&state)
+                        && let Some(pulse) = engine.scene_pulse(&state)
                     {
                         let (change, mask) = active.player.advance_with_patterns(
                             pulse,
@@ -1367,9 +1631,8 @@ fn build<T: SizedSample + FromSample<f32>>(
                         if let Some(update) = change
                             .or_else(|| previous.filter(|_| active.player.finished() || mask != 0))
                         {
-                            let scope =
-                                previous.map_or(update.scope, |mix| mix.scope.union(update.scope));
-                            let mix = music::scene::MixerScene::capture_scoped(&state, scope);
+                            let mix = update.capture_applied(&state, previous.as_ref());
+                            let scope = mix.scope;
                             active.current = Some(mix);
                             scene_scope = Some(scene_scope.map_or(scope, |old| old.union(scope)));
                             let _ = parameters.chain_progress.force_push(ChainUpdate {
@@ -1410,31 +1673,15 @@ fn build<T: SizedSample + FromSample<f32>>(
                     } else {
                         engine.frame(&state)
                     };
-                    if let Some(out) = &mut midi {
-                        out.block(
-                            &state,
-                            &engine,
-                            playback,
-                            frame_number.wrapping_sub(first_frame),
-                        );
-                    }
-                    if let Some(out) = &clock_output
-                        && let Some(pulse) = engine.frame_pulse()
-                    {
-                        out.emit(frame_number, pulse, state.clock_route);
-                    }
-                    if let Some(out) = &mut note_output
-                        && let Some(strikes) = engine.frame_strikes()
-                    {
-                        out.emit(
-                            frame_number,
-                            engine.external_gates(),
-                            strikes,
-                            state.note_routes.as_ref(),
-                        );
-                    }
-                    if let Some(out) = &mut cv_output {
-                        out.emit(frame_number, &state, &engine);
+                    let output_frame = crate::output::OutputFrame {
+                        number: frame_number,
+                        buffer_start: playback,
+                        buffer_offset: frame_number.wrapping_sub(first_frame),
+                        state: &state,
+                        engine: &engine,
+                    };
+                    for output in &mut outputs {
+                        output.emit_frame(&output_frame);
                     }
                     frame_number = frame_number.wrapping_add(1);
                     for side in 0..2 {
@@ -1552,6 +1799,53 @@ fn build<T: SizedSample + FromSample<f32>>(
 mod tests {
     use super::*;
     #[test]
+    fn individual_recall_tracks_outgoing_cycles_and_preserves_acknowledged_edits() {
+        let mut c = crate::controls::Controls::default();
+        c.sound.running = true;
+        c.sound.channel_count = 2;
+        for (voice, note) in [36, 48].into_iter().enumerate() {
+            c.sound.patterns[voice] = Some([note; 16].into());
+            c.sound.channels[voice].rate = music::sequencing::TrackRate::Sixteenth;
+        }
+        let scene = music::scene::MixerScene::capture(&c.sound);
+        let phrases = Arc::new(music::scene_patterns::ScenePatterns::capture(&c.sound));
+        c.mixer_scenes[..2].fill(Some(scene));
+        c.scene_patterns[..2].fill(Some(phrases));
+        c.sound.patterns[..2].fill(None);
+        c.sound.lengths[..2].copy_from_slice(&[2, 3]);
+        c.recall_slot(0, 0);
+        let first = c.take_phrase_request().unwrap();
+        c.recall_slot(1, 0);
+        let request = c.take_phrase_request().unwrap();
+        assert!(!c.receive_phrases(first.id, u8::MAX));
+        let id = request.id;
+        let mut active = LivePhrases {
+            request,
+            switch: music::scene_patterns::PatternSwitch::begin(),
+            switched: 0,
+        };
+        let mut sounding = c.sound;
+        for pulse in 1..=72 {
+            let changed = active.advance(pulse, &mut sounding);
+            if changed {
+                assert!(c.receive_phrases(id, active.switched));
+            }
+            if pulse == 48 {
+                assert_eq!(active.switched, 0xfd);
+                assert_eq!(c.sound.patterns[0].unwrap().0[0], 36);
+                c.sound.patterns[0].as_mut().unwrap().0[0] = 39;
+                sounding = c.sound;
+                active.restore_unseen(c.queued_scene.unwrap().phrase_ack.unwrap(), &mut sounding);
+            }
+            assert_eq!(sounding.patterns[1].is_some(), pulse == 72);
+        }
+        assert!(c.queued_scene.is_none());
+        assert_eq!(sounding.patterns[0].unwrap().0[0], 39);
+        assert_eq!(sounding.patterns[1].unwrap().0[0], 48);
+        assert_eq!(sounding.patterns, c.sound.patterns);
+    }
+
+    #[test]
     fn audition_uses_the_latest_request_and_returns_old_buffers_to_the_ui() {
         let parameters = Parameters::new(Performance::default());
         let mut current = vec![[0.1; 2]];
@@ -1575,6 +1869,7 @@ mod tests {
             seed: u64::MAX - 42,
             patterns: array::from_fn(|i| (i == 2 || i == 7).then_some(pattern)),
             generator_mask: 128,
+            removed_voices: 5,
             channel_count: 8,
             lengths: [9, 11, 128, 12, 16, 16, 16, 16],
             offsets: [1, 0, 7, 3, 0, 0, 0, 0],
@@ -1709,17 +2004,21 @@ mod tests {
                 timing: music::scene::RecallTime::Pattern,
                 voice: 3,
                 boundaries: 11,
+                phrase_ack: Some(0b101),
+                mix_ack: true,
                 scene,
             }),
-            (0, 0),
+            Default::default(),
         );
         let mut pending = None;
-        params.read(&mut 0, &mut observed, &mut pending, &mut (0, 0));
+        params.read(&mut 0, &mut observed, &mut pending, &mut Default::default());
         let q = pending.unwrap();
         assert_eq!(q.id, 17);
         assert_eq!(q.timing, music::scene::RecallTime::Pattern);
         assert_eq!(q.voice, 3);
         assert_eq!(q.boundaries, 11);
+        assert_eq!(q.phrase_ack, Some(0b101));
+        assert!(q.mix_ack);
         assert_eq!(q.scene, scene);
         assert_eq!(observed, requested);
     }

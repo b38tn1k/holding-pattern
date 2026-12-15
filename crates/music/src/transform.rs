@@ -82,110 +82,153 @@ pub fn edit_step_lanes(
     }
 }
 
-/// What Up and Down change on the selected written notes.
-#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PhraseAdjustment {
-    #[default]
-    Semitone,
-    Octave,
-    Accent,
-    Probability,
-    Ratchets,
-    Invert,
-    Spread,
-    ScaleDegree,
-    SnapToKey,
-    Timing,
-    Duration,
-    Velocity,
-    Substitute,
-    Shuffle,
-    Humanize,
-    Interleave,
-    RepeatHalf,
-    PingPong,
-    OctaveDistribution,
-    HarmonicThird,
-    Density,
-    Swing,
-    Gate,
-    DuplicateCut,
-    Stretch,
-    Fill,
-    Mutate,
-    Glide,
-    PitchOrder,
+mod pitch_order;
+
+use std::ops::RangeInclusive;
+
+/// A compiled phrase operation receives the selected instrument, inclusive step
+/// range and direction (-1 or +1). Range edits run on the control thread.
+/// A transformer must leave the performance intact when it returns an error.
+pub type SequenceTransformer =
+    fn(&mut crate::Performance, usize, RangeInclusive<usize>, i8) -> Result<(), TransformError>;
+
+pub struct TransformerDescriptor {
+    pub tool: PhraseAdjustment,
+    pub label: &'static str,
+    transform: SequenceTransformer,
+}
+
+// Registration order is the panel order. Variant names retain their stable snake_case wire IDs.
+macro_rules! register_transformers {
+    (builtins { $( $(#[$attr:meta])* $builtin:ident => $name:literal ),+ } modules { $( $module:ident => ($label:literal, $apply:path) ),* }) => {
+        #[derive(Clone, Copy, Default, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum PhraseAdjustment { $( $(#[$attr])* $builtin, )+ $( $module, )* }
+
+        #[derive(Clone, Copy, PartialEq)]
+        enum Builtin { $( $builtin, )+ }
+
+        impl PhraseAdjustment {
+            pub const REGISTRY: &'static [TransformerDescriptor] = &[
+                $( TransformerDescriptor {tool: Self::$builtin, label: $name,
+                    transform: |state, voice, range, direction| {
+                        Builtin::$builtin.apply(state, voice, range, direction)
+                    },
+                }, )+
+                $( TransformerDescriptor {tool: Self::$module, label: $label, transform: $apply}, )*
+            ];
+            pub const ALL: [Self; Self::REGISTRY.len()] = [$(Self::$builtin,)+ $(Self::$module,)*];
+        }
+    };
+}
+
+register_transformers! {
+    builtins {
+        #[default] Semitone => "Semitone",
+        Octave => "Octave",
+        Accent => "Accent",
+        Probability => "Chance",
+        Ratchets => "Ratchets",
+        Invert => "Invert",
+        Spread => "Spread",
+        ScaleDegree => "Degree",
+        SnapToKey => "Snap to key",
+        Timing => "Timing",
+        Duration => "Duration",
+        Velocity => "Velocity",
+        Substitute => "Substitute",
+        Shuffle => "Shuffle",
+        Humanize => "Humanize",
+        Interleave => "Interleave",
+        RepeatHalf => "Repeat half",
+        PingPong => "Ping-pong",
+        OctaveDistribution => "Octave dist.",
+        HarmonicThird => "Harmonic 3rd",
+        Density => "Density",
+        Swing => "Swing",
+        Gate => "Gate",
+        DuplicateCut => "Duplicate/cut",
+        Stretch => "Stretch/halve",
+        Fill => "Fill",
+        Mutate => "Mutate",
+        Glide => "Glide"
+    }
+    modules {
+        PitchOrder => ("Pitch order", pitch_order::apply)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TransformError {
+    MissingPhrase,
+    InvalidRange,
+    TooLong,
 }
 
 impl PhraseAdjustment {
-    pub const ALL: [Self; 29] = [
-        Self::Semitone,
-        Self::Octave,
-        Self::Accent,
-        Self::Probability,
-        Self::Ratchets,
-        Self::Invert,
-        Self::Spread,
-        Self::ScaleDegree,
-        Self::SnapToKey,
-        Self::Timing,
-        Self::Duration,
-        Self::Velocity,
-        Self::Substitute,
-        Self::Shuffle,
-        Self::Humanize,
-        Self::Interleave,
-        Self::RepeatHalf,
-        Self::PingPong,
-        Self::OctaveDistribution,
-        Self::HarmonicThird,
-        Self::Density,
-        Self::Swing,
-        Self::Gate,
-        Self::DuplicateCut,
-        Self::Stretch,
-        Self::Fill,
-        Self::Mutate,
-        Self::Glide,
-        Self::PitchOrder,
-    ];
-
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Semitone => "Semitone",
-            Self::Octave => "Octave",
-            Self::Timing => "Timing",
-            Self::Duration => "Duration",
-            Self::Velocity => "Velocity",
-            Self::Accent => "Accent",
-            Self::Probability => "Chance",
-            Self::Ratchets => "Ratchets",
-            Self::Substitute => "Substitute",
-            Self::Shuffle => "Shuffle",
-            Self::Humanize => "Humanize",
-            Self::Interleave => "Interleave",
-            Self::RepeatHalf => "Repeat half",
-            Self::PingPong => "Ping-pong",
-            Self::OctaveDistribution => "Octave dist.",
-            Self::HarmonicThird => "Harmonic 3rd",
-            Self::Density => "Density",
-            Self::Swing => "Swing",
-            Self::Gate => "Gate",
-            Self::DuplicateCut => "Duplicate/cut",
-            Self::Stretch => "Stretch/halve",
-            Self::Fill => "Fill",
-            Self::PitchOrder => "Pitch order",
-            Self::Mutate => "Mutate",
-            Self::Glide => "Glide",
-            Self::Invert => "Invert",
-            Self::Spread => "Spread",
-            Self::ScaleDegree => "Degree",
-            Self::SnapToKey => "Snap to key",
-        }
+        Self::REGISTRY[self as usize].label
     }
 
+    pub fn try_adjust(
+        self,
+        state: &mut crate::Performance,
+        voice: usize,
+        range: RangeInclusive<usize>,
+        direction: i8,
+    ) -> Result<(), TransformError> {
+        let length = state
+            .lengths
+            .get(voice)
+            .copied()
+            .ok_or(TransformError::InvalidRange)? as usize;
+        if range.is_empty()
+            || length > crate::pattern::MAX_STEPS
+            || *range.end() >= length
+            || !matches!(direction, -1 | 1)
+        {
+            return Err(TransformError::InvalidRange);
+        }
+        if state.patterns[voice].is_none() {
+            return Err(TransformError::MissingPhrase);
+        }
+        (Self::REGISTRY[self as usize].transform)(state, voice, range, direction)
+    }
+
+    /// Low-level editing also supports stored steps outside the playing loop.
     pub fn adjust(
+        self,
+        state: &mut crate::Performance,
+        voice: usize,
+        range: RangeInclusive<usize>,
+        direction: i8,
+    ) {
+        if voice < crate::VOICES && !range.is_empty() && *range.end() < crate::pattern::MAX_STEPS {
+            let _ = (Self::REGISTRY[self as usize].transform)(state, voice, range, direction);
+        }
+    }
+}
+
+impl Builtin {
+    fn apply(
+        self,
+        state: &mut crate::Performance,
+        voice: usize,
+        range: RangeInclusive<usize>,
+        direction: i8,
+    ) -> Result<(), TransformError> {
+        let length = usize::from(state.lengths[voice]);
+        if direction > 0
+            && matches!(self, Self::DuplicateCut | Self::Stretch)
+            && length + range.end() - range.start() + 1 > crate::pattern::MAX_STEPS
+        {
+            return Err(TransformError::TooLong);
+        }
+        self.adjust(state, voice, range, direction);
+        Ok(())
+    }
+
+    fn adjust(
         self,
         state: &mut crate::Performance,
         voice: usize,
@@ -200,15 +243,6 @@ impl PhraseAdjustment {
             Self::Semitone | Self::Octave => {
                 let interval = if self == Self::Octave { 12 } else { 1 };
                 Transform::Transpose(interval * direction.signum()).apply(notes);
-                return;
-            }
-            Self::PitchOrder => {
-                let order = if direction > 0 {
-                    Transform::RotateRight
-                } else {
-                    Transform::RotateLeft
-                };
-                reorder_pitches(notes, order);
                 return;
             }
             Self::DuplicateCut => {
@@ -571,6 +605,43 @@ impl PhraseAdjustment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn registered_modules_share_range_validation_and_stable_selection() {
+        use std::collections::HashSet;
+        let mut ids = HashSet::new();
+        for (&tool, entry) in PhraseAdjustment::ALL.iter().zip(PhraseAdjustment::REGISTRY) {
+            assert_eq!(entry.tool, tool);
+            let id = serde_json::to_string(&tool).unwrap();
+            assert!(ids.insert(id.clone()));
+            assert_eq!(serde_json::from_str::<PhraseAdjustment>(&id).unwrap(), tool);
+            assert!(!entry.label.is_empty());
+        }
+        let mut state = crate::Performance::default();
+        let voice = 7;
+        state.patterns[voice] = None;
+        let tool: PhraseAdjustment = serde_json::from_str(r#""pitch_order""#).unwrap();
+        assert_eq!(
+            tool.try_adjust(&mut state, voice, 0..=3, 1),
+            Err(TransformError::MissingPhrase)
+        );
+        let mut notes = [0; 16];
+        notes[..4].copy_from_slice(&[42, 0, 50, 60]);
+        state.patterns[voice] = Some(notes.into());
+        state.lengths[voice] = 4;
+        let original = state;
+        for (lane, end, direction) in [(voice, 4, 1), (voice + 1, 3, 1), (voice, 3, 0)] {
+            assert_eq!(
+                tool.try_adjust(&mut state, lane, 0..=end, direction),
+                Err(TransformError::InvalidRange)
+            );
+        }
+        assert_eq!(state, original);
+        tool.try_adjust(&mut state, voice, 0..=3, 1).unwrap();
+        assert_eq!(&state.patterns[voice].unwrap().0[..4], &[60, 0, 42, 50]);
+        tool.try_adjust(&mut state, voice, 0..=3, -1).unwrap();
+        assert_eq!(state, original);
+    }
+
     #[test]
     fn pitch_order_preserves_rests_at_both_loop_limits() {
         for len in [1, 2, 3, 127, 128] {
