@@ -48,9 +48,14 @@ It is built on top of really fucking great free software. [Licenses and attribut
 /*##################*/MMMMMMMMMMM||MMMMMMMMMM||MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
 MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
 ```
+## Vibes
 
-![Flipper One Performance Sequencer Concept](docs/concept/performance.png)
+Proposed performance controls for Holding Pattern.
 
-![Holding Pattern panel navigation overview](docs/ui-navigation/Overview.png)
+![Scale play with quantised pitch and adjustable rhythm density](docs/concept/scale-play.png)
+
+![Omnichord manual strumming with D-pad chord selection](docs/concept/omnichord-manual.png)
+
+![Omnichord clocked picking with adjustable hits per cycle](docs/concept/omnichord-clocked.png)
 
 [Project overview](docs/OVERVIEW.md)

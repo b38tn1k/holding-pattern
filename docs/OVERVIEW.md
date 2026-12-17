@@ -6,11 +6,9 @@ Existing installations continue to use the `pulse-garden` data directory, `PULSE
 
 ## UI navigation map
 
-[Open the full SVG map](ui-navigation/Pulse-Garden-UI.svg) · [Browse all 326 screenshots](ui-navigation/screenshots) · [Download the screenshots as a ZIP](ui-navigation/Screenshots.zip)
+![Eight current Holding Pattern panel views](ui-navigation/Views.png)
 
-The captures show the panel and browser editor immediately before the rename to Holding Pattern. Open the SVG in a browser to follow the links between views.
-
-[![Panel navigation overview](ui-navigation/Overview.png)](ui-navigation/Pulse-Garden-UI.svg)
+The earlier navigation map includes linked views and 326 panel and browser captures from before the rename. [Open the archived SVG map](ui-navigation/Pulse-Garden-UI.svg) · [Browse archived screenshots](ui-navigation/screenshots) · [Download the ZIP](ui-navigation/Screenshots.zip)
 
 ## Build and verify a release
 
