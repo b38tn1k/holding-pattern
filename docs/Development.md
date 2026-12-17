@@ -110,21 +110,18 @@ scripts/flipper-emu smoke-audio out/holding-pattern-aarch64.fap.AppImage 2517
 
 This boots a disposable Minimal guest, installs Holding Pattern and connects the guest sound server after FlipCTL starts. A private host sink receives the stream. The test captures five seconds of playback, pauses with the first soft key, waits for effects to decay, records three seconds and resumes for another five. Inspect `out/guest-audio/levels.json` for per-side RMS and peak values. Play `out/guest-audio/playing.wav` to hear the capture.
 
-For interactive playback in a running emulator with the AppImage installed, connect the guest to your default host output and launch the app:
+### Interactive simulator
 
-```sh
-scripts/flipper-emu audio on
-scripts/flipper-emu apps run 'Holding Pattern'
-```
+After setting up the pinned upstreams, cross toolchain and emulator prerequisites, run `just playtest`. It builds the ARM64 AppImage, boots the persistent `holding-pattern-playtest` instance with 2 GiB RAM and four virtual CPUs, installs the application, verifies that FlipCTL reads the touchpad, connects guest audio and opens the remote view. Click the device frame’s buttons and slide across its pad. A second invocation while the app is running reopens its viewer. To install a newer build, stop the session first.
 
-For a named guest, add `-n NAME` after `audio` or `apps`. The first soft key toggles playback. A remote browser session controls the panel while the emulator host plays the sound.
+Run `just playtest-stop` to shut down and verify the named instance. Its disk retains projects and recordings between sessions. For a separate test disk or a terminal-only session, first build the package, then run `scripts/flipper-emu playtest NAME none`. Use the printed local URL to open the viewer, then `scripts/flipper-emu stop -n NAME` and `scripts/flipper-emu status` to verify shutdown.
 
 ## Known limits
 
 - The desktop and Flipper builds share a custom Slint page with the official key mapping. FlipCTL status widgets and theme assets are outside this proof of concept. The Flipper host path uses the documented Wayland surface and `FLIPCTL_SOCKET` lifecycle API.
 - Host audio requires a 48 kHz stereo ALSA output. The development host’s physical output route was verified through PipeWire. The Flipper One’s onboard output, mixer behavior, and latency still require hardware testing.
 - The community emulator forwards audio through PipeWire or PulseAudio. The UI smoke run disables audio forwarding. The separate audio smoke test measures guest-to-host output. The app shows **Audio unavailable** when it cannot open a backend. The Flipper One headphone jack and onboard codec require physical testing.
-- Pattern storage, full arrangement editing and morphing, support for sample-rate conversion, and external control extensions are future instrument work.
+- Physical GPIO and CV adapters and device-to-device Link still need hardware verification. [Outstanding MVP milestones](../BACKLOG.MD#what-still-gates-mvp)
 
 ## Just commands
 
@@ -175,3 +172,14 @@ make -j8 KBUILD_MODPOST_WARN=1 sound/core/snd-seq-device.ko sound/core/seq/snd-s
 ```
 
 From the Holding Pattern checkout, run `scripts/emu-midi INSTANCE /path/to/built/kernel`. The stock 2517 kernel disables module version CRCs. Its module loader resolves the modules’ symbols against the running kernel. Test evidence distinguishes this MIDI-enabled guest from the unmodified image and physical hardware.
+
+### Compare the UI release fixtures
+
+From the source root, run the built panel against Blank, Detroit Techno, a version 1 save and a 128-step bass phrase. Use a new output directory for each run. The runner uses temporary project storage, exports each loaded project, renders twenty seconds at seed 3576 from each version and compares the two WAVs byte for byte.
+
+```sh
+scripts/ui-baseline "$PWD/target/release/holding-pattern" out/ui-baseline-native
+(cd out/ui-baseline-native && sha256sum -c ../../docs/ui-fixtures/expected.sha256)
+```
+
+On Flipper OS, copy the fixture directories and runner with the same relative paths. Set `APPIMAGE_EXTRACT_AND_RUN=1` and `FLIPCTL_HOSTED=1` and pass the installed AppImage as the executable. The same reference manifest applies on both targets. [Visual comparison](UI-alignment.md)

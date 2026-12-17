@@ -109,6 +109,7 @@ impl View {
                 Param(Rotation),
                 PatternMorph,
                 InstrumentCapture,
+                InstrumentLibrary,
                 PatternLibrary,
                 Param(PitchMode),
                 Param(LocalRoot),

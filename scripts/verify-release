@@ -94,7 +94,7 @@ def verify(out, tmp, built_binary):
     src = tmp / "holding-pattern-source"
     for name in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "upstream.lock", "LICENSE", "justfile"):
         equal(ROOT / name, src / name)
-    for name in ("crates", "factory", "scripts"):
+    for name in ("crates", "factory", "scripts", "docs/ui-fixtures"):
         compare_tree(ROOT / name, src / name)
 
     with image.open("rb") as stream:

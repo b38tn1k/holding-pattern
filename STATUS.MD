@@ -1,8 +1,8 @@
 # Holding Pattern backlog status
 
-Updated December 15, 2026 at 02:14 PM EST. **Paused at the requested cutoff of 40% weekly usage remaining.** 16 of 26 milestones complete. [Full backlog](BACKLOG.MD)
+Updated December 17, 2026 at 12:40 PM EST. **16 of 26 milestones complete.** Physical acceptance for nine milestones is paused until the maintainer has a Flipper One. The final UI review follows device testing. [Open milestone gates](BACKLOG.MD#what-still-gates-mvp)
 
-**App-screen D-pad removed (§16).** The panel uses the simulator frame for directional input. In the running ARM64 playtest, frame Down selected Macro A and Up returned to Live. The saved session reopened paused at 124 BPM. The backlog is paused. [Panel captures](docs/Verification.md#simulator-frame-navigation)
+**UI release fixtures shipped.** Blank, Detroit, a version 1 project and a 128-step phrase reopened on the desktop and ARM64 panels. All four exported projects and 20-second WAVs matched byte for byte across both targets. The independent offline build reproduced the source archive and all eight JSON/WAV hashes. The AppImage hashes differed. Both QEMU test instances were verified stopped. [Screens and results](docs/Verification.md#ui-baseline-for-four-saved-projects)
 
 | Area | Complete |
 | --- | ---: |
@@ -12,4 +12,4 @@ Updated December 15, 2026 at 02:14 PM EST. **Paused at the requested cutoff of 4
 | P3 · UI/UX and playability | 1 / 2 |
 | Engineering and release evidence | 2 / 4 |
 
-**Resume here (§16).** Make the selected instrument’s pattern library directly available from Sequence without losing the bass shortcut. Verify saving and reloading a non-bass pattern on the panel, check bass isolation and refresh the guide. Physical timing, media and one-handed use remain open.
+**Resume when the maintainer has a Flipper One.** Run physical acceptance with headphones, external adapters and a Link peer. Recheck the UI inventory after any device-driven fixes. [Device procedure](<Flipper ET.MD#finish-the-physical-acceptance-run>)

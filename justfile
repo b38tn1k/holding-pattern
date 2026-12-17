@@ -18,6 +18,14 @@ sim:
 emu:
     scripts/flipper-emu start --build 2517 --profile Minimal
 
+# Start the installed instrument with device controls, touchpad and host audio.
+playtest: package
+    scripts/flipper-emu playtest
+
+playtest-stop:
+    scripts/flipper-emu stop -n holding-pattern-playtest
+    scripts/flipper-emu status | awk '$1 == "holding-pattern-playtest" { print; stopped = ($2 == "stopped") } END { exit !stopped }'
+
 build-arm:
     scripts/cross flipper
 

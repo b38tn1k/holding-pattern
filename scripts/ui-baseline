@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run on the host or copy this script, factory/ and docs/ui-fixtures/ to a guest.
+set -eu
+if [ "$#" -ne 2 ]; then
+    echo "Usage: $0 /absolute/path/to/holding-pattern new-output-directory" >&2
+    exit 2
+fi
+app=$1
+output=$2
+mkdir -- "$output"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+export XDG_DATA_HOME="$work"
+for file in factory/blank.json factory/detroit-techno.json docs/ui-fixtures/legacy.json docs/ui-fixtures/long-phrase.json; do
+    name=$(basename "$file" .json)
+    "$app" --import-project "$file"
+    "$app" --export-project "$output/$name.json"
+    for input in original reopened; do
+        project=$file
+        if [ "$input" = reopened ]; then project="$output/$name.json"; fi
+        "$app" --render-project "$project" "$output/$name-$input.wav" 20 3576
+    done
+    cmp "$output/$name-original.wav" "$output/$name-reopened.wav"
+done
+(cd "$output" && sha256sum *.json *-original.wav > SHA256SUMS)

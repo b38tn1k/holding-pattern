@@ -2055,3 +2055,27 @@ On Flipper OS 2517 Minimal the ARM64 AppImage opened Live, then reached **Sequen
 ## Simulator frame navigation
 
 The updated ARM64 AppImage reopened the existing Flipper OS 2517 playtest on Live. Sending Down through the frame’s input endpoint selected Macro A. Up restored the overview. Both captures show the full-width panel without directional buttons. FlipCTL reported the simulated buttons and touchpad attached. The native panel test also exercises the expanded XY surface and the last step of the expanded sequence grid. [Macro A](../out/frame-dpad/down.png) · [Live overview](../out/frame-dpad/up.png)
+
+## Pattern library from Sequence
+
+On Flipper OS 2517 Minimal, the performer selected Hats, opened **Sequence → Pattern library**, and saved slot 01. Loading the copy restored its first note at MIDI 67. The performer raised it to 68, saved the project and reloaded the pattern. The hats returned to 67, and the complete bass pitch sequence stayed identical through the edit and reload. The adjacent **Bass patterns** shortcut saved the bass phrase to slot 02 and preserved the hats copy in slot 01. The bass origin uses the format’s default channel 3 when the origin field is omitted.
+
+The guest audio clock advanced from 57,856 to 929,280 frames with 53 underruns and zero stream errors. The emulator was verified stopped. All 286 workspace tests and the ARM64 binary and source release checks passed. [Panel slot](../out/sequence-library/hats-slot.png) · [Restored note](../out/sequence-library/restored.png) · [Guest measurements](../out/sequence-library/retry.log) · [Release audit](../out/sequence-library/release.log)
+
+## Persistent interactive simulator
+
+On December 17 a new persistent Minimal guest on Flipper OS 2517 installed ARM64 image `2e2d15cef1aa4c1223a55bbc01cbb7240842bc0fe206fa2c64e8647d30ee4a39`. The installed bytes matched the host package. FlipCTL owned the button and touchpad devices. Contact at (512, 400) and lift reached the simulated pad. PipeWire reported active left and right links from Holding Pattern to the PC. Isolated guest playback measured 0.0220/0.0209 RMS, digital silence on pause and 0.0214/0.0202 after resume.
+
+Reopening the running session preserved its boot ID and panel PID. A D-pad edit set tempo to 125. After shutdown and relaunch the saved performance object matched, and the panel reopened. Captures and readings are in `out/playtest-setup/`. The test instance was verified stopped.
+
+## Device audio measurement tool
+
+`scripts/device-audio-check` ran against the installed image in the same emulator after closing the panel. All three runs used 512 frames and reported zero stream errors. Four, eight and sixteen voices recorded 14, 72 and 162 underruns respectively. The guest exposed a simulated battery temperature. Hardware codec routing, actual thermal response, safe polyphony, recording throughput and the physical 30-minute playing trial remain open. [Device procedure](<../Flipper ET.MD#measure-the-installed-appimage>)
+
+## UI baseline for four saved projects
+
+The native release and the installed ARM64 AppImage in Flipper OS 2517 each imported and exported Blank, Detroit Techno, a version 1 four-channel project with numeric macro assignments, and a 128-step bass phrase. Twenty seconds at seed 3576 covers the long phrase’s final triple strike. Step 128 retained MIDI note 48, three repeats and a 0% timbre lock in the migrated project. Each original render matched its reopened version byte for byte. The complete WAV and exported JSON hashes also matched between architectures for all four fixtures. Both panels opened their project on Live. The test guest was shut down after capture. [Panel captures](ui-fixtures/panel-baseline.png) · [Reference hashes](ui-fixtures/expected.sha256) · [Repeat the comparison](Development.md#compare-the-ui-release-fixtures)
+
+## December 17 offline candidate rebuild
+
+The candidate source archive rebuilt with six Cargo jobs, an empty Cargo home, a fresh target directory and external networking disabled. The regenerated source archive matched the delivered SHA-256 `60b20e6dde701754c16b463057506c8a6ef59654e2cb3a38d2ff7024f3921e68`. Both release pairs passed the artifact audit. The installed image and independent build had different AppImage hashes. Their complete packaged notice trees matched. Under ARM64 user emulation the independently built panel reproduced all four reference JSON exports and all four 20-second reference WAVs. The original image also passed the Flipper OS launch and input smoke test. Both named QEMU guests were verified stopped. [Independent build log](../out/ui-baseline/offline/rebuild.log) · [Render comparisons](../out/ui-baseline/offline/compare.log)

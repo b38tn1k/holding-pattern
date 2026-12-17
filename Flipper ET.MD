@@ -26,16 +26,23 @@ The Flipper OS emulator exercises the ARM64 package, app lifecycle, panel layout
 
 ### Measure the installed AppImage
 
-For a device audio check, close the panel, connect headphones and open a shell on the Flipper. With the AppImage installed in the default Apps directory, run the following commands. The benchmark uses the saved audio-buffer setting and a fixed composition. Each run exits after eight seconds.
+Copy `scripts/device-audio-check` to the Flipper, close the panel, connect headphones and run the following in a device shell. The script creates a fresh results directory. It records the installed image hash, kernel, storage capacity, audio route, input device inventory and available thermal readings alongside separate eight-second playback logs for 4, 8 and 16 voices. Use the `emulator` argument for guest rehearsals. A thermal file containing only the header means the kernel exposed no readable thermal zones.
 
 ```sh
-app="$HOME/Apps/holding-pattern-aarch64.fap.AppImage"
-sha256sum "$app"
-uname -r
-for voices in 4 8 16; do
-    echo "Plaits voices: $voices"
-    APPIMAGE_EXTRACT_AND_RUN=1 FLIPCTL_HOSTED=1 "$app" --play-voices "$voices" 8 3576
-done
+sh device-audio-check hardware
 ```
 
 Keep the image hash, kernel version, output route and callback summaries with the measurements. In the running panel, open **Project / settings → Audio buffer → OK: Stats**. Record the buffer size, mean and maximum callback times, and underrun and late callback counts before and after the performance. The counters cover the current app session. Check stereo output by ear. Compare underruns and over-budget callbacks at each voice count, then repeat the intended workload through the panel while editing and recalling scenes. The shell invocation was exercised in Flipper OS 2517. [Emulator benchmark](docs/Verification.md#running-the-packaged-voice-benchmark)
+
+### Finish the physical acceptance run
+
+Use the same installed image throughout. Keep the device report, OS build, project exports, recordings and before/after Stats readings together. Note the headphones, storage medium, adapter models and Link peer used. Each row below corresponds to an open milestone in [the backlog](BACKLOG.MD#what-still-gates-mvp).
+
+| Run | What to exercise on the device | Evidence to retain |
+| --- | --- | --- |
+| Start from Blank | Enter kick and bass, change a bass note and model while the kick plays, save, restart and reopen. Visit all eight views using the physical controls. | Note any unreachable action or clipped label. Compare the saved notes, model, tempo and channel assignments after restart. |
+| Touch and gestures | Map X and Y to two audible destinations, touch and lift, record a sweep and recall it against the beat. | Record the input values at contact and release, audible changes, loop length and phase across two repeats. |
+| Sustained performance | Run Berlin School and Detroit, capture a phrase, edit it, and recall scenes. During a continuous 30-minute performance, switch between Plaits and samples, change the mix and try polyphonic parts. | Record the buffer, voice count, starting and ending Stats, thermal readings during the run and any audible dropouts. Use these measurements to select the sustainable configuration. |
+| Both recorders | Record the master and the musical take separately, then together. Reopen the project and render the event take. On disposable test storage, repeat the full-volume and interruption cases. | Keep both recordings, frame counts, peaks and hashes of previously saved files. Check error feedback, integrity and successful recording after recovery. [Storage test details](docs/Verification.md#recording-on-a-full-volume) |
+| External control | Exercise each available physical MIDI, GPIO and CV/gate adapter in both supported directions. Verify a mapped parameter, note, gate and clock with an independent sender or receiver. | Record the adapter, ports, calibration, sent and observed values and clock timing. Identify unimplemented or unavailable paths individually. |
+| Link | Join the same session from a second peer over Wi-Fi. Change tempo from each end, compare beat phase, then disconnect and continue locally. Repeat over a Bluetooth IP network. | Record the peer, network, both tempo edits, observed phase and behavior on disconnection. |

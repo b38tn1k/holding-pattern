@@ -1,0 +1,46 @@
+#!/bin/sh
+# Run locally on Flipper OS with the panel closed and headphones connected.
+set -eu
+case "${1:-}" in
+    hardware|emulator) target=$1 ;;
+    *) echo "Usage: $0 hardware|emulator [new-results-directory]" >&2; exit 2 ;;
+esac
+app=${HOLDING_PATTERN_APP:-"$HOME/Apps/holding-pattern-aarch64.fap.AppImage"}
+test -x "$app" || { echo "Missing executable: $app" >&2; exit 1; }
+if pgrep -x holding-pattern >/dev/null; then
+    echo "Close Holding Pattern before measuring standalone playback." >&2
+    exit 1
+fi
+results=${2:-"holding-pattern-$target-$(date -u +%Y%m%dT%H%M%SZ)"}
+mkdir -- "$results"
+{
+    echo "target=$target"
+    date -u
+    uname -a
+    sha256sum "$app"
+    if test -r /proc/device-tree/model; then tr -d '\000' </proc/device-tree/model; echo; fi
+    df -Pk "$HOME"
+    if test -r /proc/asound/cards; then cat /proc/asound/cards; fi
+    if command -v wpctl >/dev/null; then wpctl status; fi
+    if test -r /proc/bus/input/devices; then cat /proc/bus/input/devices; fi
+} >"$results/system.txt" 2>&1
+sample_thermal() {
+    for zone in /sys/class/thermal/thermal_zone*; do
+        if test -r "$zone/temp" && test -r "$zone/type"; then
+            printf '%s %s %s %s\n' "$(date -u +%T)" "$1" "$(cat "$zone/type")" "$(cat "$zone/temp")"
+        fi
+    done
+}
+printf 'UTC voices sensor millidegrees_C\n' >"$results/thermal.txt"
+for voices in 4 8 16; do
+    APPIMAGE_EXTRACT_AND_RUN=1 FLIPCTL_HOSTED=1 "$app" --play-voices "$voices" 8 3576 >"$results/voices-$voices.log" 2>&1 &
+    player=$!
+    trap 'kill "$player" 2>/dev/null || true; exit 1' HUP INT TERM
+    while kill -0 "$player" 2>/dev/null; do
+        sample_thermal "$voices" >>"$results/thermal.txt"
+        sleep 1
+    done
+    wait "$player"
+    trap - HUP INT TERM
+done
+echo "Playback reports saved in $results"

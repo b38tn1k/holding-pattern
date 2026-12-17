@@ -56,7 +56,9 @@ In **Modulation**, Left/Right on **Mod route** selects A or B. Down moves throug
 
 In **Scenes**, each tile shows whether a slot is saved, empty, last recalled or queued next. The highlighted tile is the selected slot. Left/Right on **Recall mix** selects a slot, OK recalls it, and **Copy** chooses a destination. A timed fade shows the audio engine’s completion percentage and progress bar. **Blend** opens a manual transition with the same bar.
 
-Click the on-screen D-pad and soft buttons to send the same controls. Escape closes the desktop window. `Assign A` and `Assign B` choose Harmonics, Timbre, Morph, Gain, Delay, Reverb, Low-pass, High-pass, or Drive. In Direct mode the corresponding macro edits that parameter. Synthesis and channel gain are per voice. Master level, delay, and reverb are shared.
+Click the simulator frame’s D-pad or use the arrow keys to navigate. Escape closes the desktop window. `Assign A` and `Assign B` choose Harmonics, Timbre, Morph, Gain, Delay, Reverb, Low-pass, High-pass, or Drive. In Direct mode the corresponding macro edits that parameter. Synthesis and channel gain are per voice. Master level, delay, and reverb are shared.
+
+Run `just playtest` from the repository root to build the ARM64 AppImage and open Holding Pattern on a persistent Flipper OS simulator. The simulator frame provides the buttons and touchpad. Sound plays through the host output. Run `just playtest-stop` when finished to release the simulator’s RAM. Saved projects stay on its disk. [Simulator setup](Development.md#interactive-simulator)
 
 To test playback from the ARM64 package in the Flipper OS emulator, run `scripts/flipper-emu smoke-audio out/holding-pattern-aarch64.fap.AppImage 2517`. The test saves stereo recordings of play, pause and resume. [Emulator audio instructions](Development.md#test-guest-audio-output)
 
@@ -270,7 +272,7 @@ The [factory files](../factory) also work with the project renderer. For example
 
 ## Reuse an instrument pattern
 
-Select **Instrument → Pattern library**, choose the instrument with **View**, then press **OK**. The **Sequence → Bass patterns** shortcut also opens the shared library for channel 3. Use Left or Right to choose one of 16 slots. **Name** edits the copy name with the arrows. Press OK to finish naming, then **Save copy**. An occupied slot requires **OK: Replace**. Browsing to another slot cancels replacement. To duplicate a phrase, save the current phrase to a different slot.
+Select **Sequence → Pattern library** or **Instrument → Pattern library**, choose the instrument with **View**, then press **OK**. The **Sequence → Bass patterns** shortcut also opens the shared library for channel 3. Use Left or Right to choose one of 16 slots. **Name** edits the copy name with the arrows. Press OK to finish naming, then **Save copy**. An occupied slot requires **OK: Replace**. Browsing to another slot cancels replacement. To duplicate a phrase, save the current phrase to a different slot.
 
 To try a transfer, save a Keys phrase, return to **Pattern library**, select Strings, open the slot and press **Load**. Playback continues and the Strings editor opens on step one. The copy carries the notes, expression, source and grid. Strings retains its sound, mixer settings, harmony and generator stream. The same slots are available in other ensembles. Use **Tools → Undo** to restore its previous phrase or **Save** to keep the working ensemble. To transfer a slot between installations, use `--export-pattern SLOT FILE` and `--import-pattern SLOT FILE`.
 

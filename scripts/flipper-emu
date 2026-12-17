@@ -53,6 +53,53 @@ if not sim.is_symlink():
 PYTHON
     emu="$tools/f1emu"
 fi
+install_panel() {
+    # Fresh Minimal images can omit the user application directory.
+    "$emu" ssh -n "$name" -- 'mkdir -p "$HOME/Apps"'
+    "$emu" apps -n "$name" add "$package"
+    # Restart the compositor inside the disposable guest so it watches the new directory.
+    # Queue the restart before FlipCTL tears down the session serving this command.
+    "$emu" ssh -n "$name" -- 'sudo systemctl --no-block restart flipctl.service'
+    for attempt in {1..45}; do
+        if "$emu" apps -n "$name" list 2>/dev/null | grep -F "installed  Holding Pattern" >/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "Holding Pattern did not appear in the guest app list." >&2
+    return 1
+}
+
+if [[ "${1:-}" == playtest ]]; then
+    name="${2:-holding-pattern-playtest}"
+    package="$PWD/out/holding-pattern-aarch64.fap.AppImage"
+    viewer="${3:-browser}"
+    if [[ ! -f "$package" ]]; then
+        echo "Run scripts/package to build the ARM64 AppImage." >&2
+        exit 1
+    fi
+    # Serialize setup so reopening the playtest cannot race an installation.
+    mkdir -p "$data/flipper-one-emu"
+    exec 9>"$data/flipper-one-emu/playtest.lock"
+    flock 9
+    if "$emu" status 2>&1 | awk -v name="$name" '$1 == name && $2 == "running" { found=1 } END { exit !found }'; then
+        "$emu" wait -n "$name" app 'Holding Pattern' --timeout 5
+        "$emu" open -n "$name" "$viewer" 9>&-
+        exit
+    fi
+    trap '"$emu" stop -n "$name" >/dev/null 2>&1 || true' EXIT
+    # Simulated board input comes with the battery simulator in this f1emu revision.
+    "$emu" start -n "$name" --build 2517 --profile Minimal -m 2048 -c 4 --sim battery --no-audio --open none 9>&-
+    install_panel
+    "$emu" touch -n "$name" status | grep -E 'Flipper One Touchpad: .*, read by .*flipctl'
+    "$emu" audio -n "$name" on 9>&-
+    "$emu" ssh -n "$name" -- 'for n in $(seq 30); do wpctl status 2>/dev/null | grep -Fq "Speaker and headphones (this PC)" && exit 0; sleep 1; done; exit 1'
+    "$emu" apps -n "$name" run 'Holding Pattern'
+    "$emu" wait -n "$name" app 'Holding Pattern' --timeout 60
+    "$emu" open -n "$name" "$viewer" 9>&-
+    trap - EXIT
+    exit
+fi
 if [[ "${1:-}" == smoke || "${1:-}" == smoke-audio ]]; then
     package="${2:-$PWD/out/holding-pattern-aarch64.fap.AppImage}"
     "$emu" doctor
@@ -85,18 +132,7 @@ if [[ "${1:-}" == smoke || "${1:-}" == smoke-audio ]]; then
         start+=(--build "$3")
     fi
     "$emu" "${start[@]}"
-    # Fresh Minimal images can omit the user application directory.
-    "$emu" ssh -n "$name" -- 'mkdir -p "$HOME/Apps"'
-    "$emu" apps -n "$name" add "$package"
-    # Restart the compositor inside the disposable guest so it watches the new directory.
-    # Queue the restart before FlipCTL tears down the session serving this command.
-    "$emu" ssh -n "$name" -- 'sudo systemctl --no-block restart flipctl.service'
-    for attempt in {1..15}; do
-        if "$emu" apps -n "$name" list 2>/dev/null | grep -F "installed  Holding Pattern" >/dev/null; then
-            break
-        fi
-        sleep 1
-    done
+    install_panel
     if [[ -n "$sink_module" ]]; then
         # Connect after the guest session is up so CPAL sees the forwarded sink.
         "$emu" ssh -n "$name" -- 'wpctl status >/dev/null'
