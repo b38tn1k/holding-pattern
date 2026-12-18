@@ -41,6 +41,8 @@ mod output;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod platform;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
+mod play_pad;
+#[cfg(any(feature = "desktop", feature = "flipper"))]
 mod recording;
 #[cfg(any(feature = "desktop", feature = "flipper"))]
 mod take_capture;

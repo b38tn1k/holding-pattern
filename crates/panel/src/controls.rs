@@ -446,6 +446,7 @@ mod views;
 pub(crate) use views::View;
 
 pub struct Controls {
+    pub pad: crate::play_pad::Surface,
     pub(crate) view: View,
     pub(crate) view_cursor: Option<usize>,
     input_editor: input_editor::InputEditor,
@@ -583,6 +584,7 @@ impl Default for Controls {
             row: 0,
             view: View::All,
             view_cursor: None,
+            pad: Default::default(),
             recent_cycles: std::array::from_fn(|_| std::collections::VecDeque::with_capacity(4)),
             waiting_for_cycle: false,
             current_cycle: 0,
@@ -782,6 +784,12 @@ impl Controls {
         self.playback = project
             .playback
             .map(|saved| (project.performance.restart, saved));
+        self.pad = Default::default();
+        self.pad.tracks = project.pad_tracks;
+        self.pad.grid = crate::play_pad::GRIDS
+            .iter()
+            .position(|g| Some(g.0) == project.touch_grid_pulses)
+            .unwrap_or(0);
         self.project_name = project.name;
         self.channel_names = project.channel_names;
         self.sound = project.performance;
@@ -1042,6 +1050,26 @@ impl Controls {
         self.clamp_phrase_cursor(voice);
         self.history.record_for(voice, before, &self.sound);
         Ok(())
+    }
+
+    pub fn undo_pad_capture(&mut self, capture: crate::play_pad::CaptureUndo) {
+        let voice = capture.voice;
+        if music::pattern::InstrumentPhrase::capture(&self.sound, voice) != capture.after {
+            self.status = "Phrase edited since capture".into();
+            return;
+        }
+        let _: Result<(), ()> = self.edit_written_step(voice, |s| {
+            capture.before.apply(s, voice);
+            let channel = &mut s.channels[voice];
+            if channel.transpose == 0 {
+                channel.transpose = capture.transpose;
+            }
+            if channel.pitch_mode == music::harmony::PitchMode::Bypass {
+                channel.pitch_mode = capture.pitch_mode;
+            }
+            Ok(())
+        });
+        self.status = "Capture undone".into();
     }
 
     pub fn select_part_mode(&mut self, voice: usize, written: bool) {

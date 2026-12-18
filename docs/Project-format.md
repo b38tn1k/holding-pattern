@@ -10,6 +10,8 @@ XDG_DATA_HOME="$project_demo" target/release/holding-pattern --export-project "$
 
 ## Reading and editing version 7
 
+The performance pad uses two optional top-level fields. `touch_grid_pulses` counts pulses at 96 per quarter note. Omission gives the default sixteenth (24), zero gives immediate attacks, and 12, 16, 48 and 96 select the other subdivisions. `pad_tracks` has one entry per instrument. Each entry stores an optional major/minor triad (chromatic `root` 0–11, `minor` boolean) and two `hits` counts from 0 through 16, ordered Scale play then Omnichord. Zero selects manual play. Captured phrases use the existing instrument pattern, timing and timbre-lock fields.
+
 An optional top-level `active_morph` object stores the selected instrument, both phrase endpoints, the target label and slot, the blend strategy and seed, and its timing mode. The sweep checkpoint stores elapsed clock units, interval length, last displayed position and the previous routed input. Reading the project does not require the original pattern library. A project saved after Apply or Cancel omits this object.
 
 Each instrument can set `performance.channels[].midi_input` to a MIDI channel from 1 through 16. Zero disables note input and is the default when omitted. The registry ID is `input.midi_channel`. Output selection remains in `midi_channel`. Live keys sound on internal instruments, and the saved project retains the input assignment. Held keys belong to the live session.

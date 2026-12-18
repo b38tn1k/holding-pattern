@@ -39,5 +39,6 @@ pub mod external_clock;
 pub mod input_timeline;
 pub mod note_routing;
 
+pub mod chord_pad;
 pub mod control_clock;
 pub mod playback;

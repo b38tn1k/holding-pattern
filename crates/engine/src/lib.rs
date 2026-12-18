@@ -295,6 +295,10 @@ impl Engine {
         self.modulation.gesture_tick(free)
     }
 
+    pub fn transport_pulse(&self) -> u64 {
+        self.clock.pulse_position() as u64
+    }
+
     pub fn transport_step(&self) -> u64 {
         self.clock.position()
     }

@@ -6,6 +6,8 @@ The inventory below covers the eight-view V1 candidate, ARM64 AppImage `2e2d15ce
 
 ![Baseline views for Blank, Detroit Techno, a version 1 project and a 128-step phrase on desktop and Flipper OS](ui-fixtures/panel-baseline.png)
 
+**Playable build.** Scale play and Omnichord are now the first two destinations. The first soft key swaps between them, and OK switches Omnichord between Bank and Explore. The diagrams below are the design references. [Implemented controls and capture resolution](OVERVIEW.md#play-from-the-front-panel)
+
 ## Performance controls
 
 The concept puts the phrase under the left thumb and track selection and rhythm under the right. A player can move between instruments, change the rhythm and play a variation without leaving the performance surface.
@@ -97,3 +99,16 @@ Use the existing 50–75% Swing value for Shuffle. At 120 BPM, a touch 80 ms aft
 **Groove interchange proposal.** Start with Standard MIDI File import/export using a one- or two-bar reference clip with one note per grid step. Note starts carry timing and velocities carry accents. A versioned, editable JSON representation can keep the grid, loop length, signed offsets in musical ticks, ticks per quarter and step velocities explicit. Store the selected template with the project. A timing amount blends from straight to the template; use simple Shuffle or a template as the timing source to avoid doubling a swung offbeat.
 
 Live uses `.agr` grooves. Dragging one from its Groove Pool onto a MIDI track creates an editable clip that can be exported as MIDI. In the other direction, bring a reference MIDI clip into Live and use **Extract Groove**. This exchanges the played timing and accents. Live’s randomization and Groove Pool settings would need separate handling for direct `.agr` compatibility. Validate with a user-authored swung clip and an accented clip before promising a direct reader. [Ableton Live groove manual](https://www.ableton.com/en/manual/using-grooves/) · [Standard MIDI Files](https://midi.org/standard-midi-files)
+
+### Explore chords on the D-pad
+
+In Omnichord, offer **Bank** and **Explore** as chord navigation choices. In Explore, put the current triad in the center of the display and label the directions with the actual destination chords. A major or minor triad forms a triangle on the Tonnetz. Each of its three edges leads to a chord sharing two of its three notes. That gives the player three harmonic moves and leaves a fourth direction for retracing the path. [Tonnetz diagrams and chord relationships](https://en.wikipedia.org/wiki/Tonnetz)
+
+| Direction | Move | From C major |
+| --- | --- | --- |
+| ← | Parallel major/minor, changing the third | C minor, keeping C and G |
+| ↑ | Relative major/minor | A minor, keeping C and E |
+| → | Exchange the root of a major triad or the fifth of a minor triad by a semitone (Leittonwechsel) | E minor, keeping E and G |
+| ↓ | Retrace the last chord change, one press per step | Available after the first move |
+
+Try **C → Am → F → Fm** with **↑ → ←**, strumming once after each press. On the last move only A falls to A♭. Allow that departure from C major and keep the change local to the strumming instrument. A direction press prepares the chord for the next pluck. XY still handles strumming and expression, and PTT still captures the phrase. Center OK toggles the D-pad between Explore and the existing Bank controls so Up/Down can adjust picking density without losing the current chord. Back keeps its page-navigation role. This is a proposed control map for the simulator.

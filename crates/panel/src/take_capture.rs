@@ -24,6 +24,7 @@ enum Mark {
     Clock(Timing),
     SceneClock(music::scene::SceneTransport),
     Note(Note),
+    Pad(usize, u8, u8),
     Release,
 }
 
@@ -59,6 +60,7 @@ pub struct Producer {
 
 #[derive(Default)]
 pub struct BlockEdits {
+    pub pad_edges: [Option<(usize, u8, u8)>; 2],
     pub note: Option<Note>,
     pub release: bool,
     pub resume: bool,
@@ -115,6 +117,9 @@ impl Capture {
             }
             if let Some(note) = edits.note {
                 ok = ok && mark(Mark::Note(note));
+            }
+            for (voice, key, velocity) in edits.pad_edges.into_iter().flatten() {
+                ok = ok && mark(Mark::Pad(voice, key, velocity));
             }
             if ok {
                 let next = frame + music::control_clock::BLOCK as u64;
@@ -213,6 +218,11 @@ impl Take {
                                 ),
                             },
                             Mark::Clock(timing) => Command::Clock { timing },
+                            Mark::Pad(voice, key, velocity) => Command::PadNote {
+                                instrument: voice as u8 + 1,
+                                key,
+                                velocity,
+                            },
                             Mark::Note(n) => Command::Note {
                                 channel: n.channel,
                                 key: n.key,
@@ -381,6 +391,8 @@ mod tests {
                         velocity: 111,
                     })
                 }
+                100 => edits.pad_edges[1] = Some((2, 64, 104)),
+                190 => edits.pad_edges[0] = Some((2, 64, 0)),
                 250 => state.master = 46,
                 300 => {
                     edits.note = Some(Note {
@@ -415,6 +427,9 @@ mod tests {
                 edits.scene = Some(MixScope::Transport);
                 clock_change = Some(block);
             }
+            for (voice, key, velocity) in edits.pad_edges.into_iter().flatten() {
+                engine.live_note(voice, key, velocity);
+            }
             engine.route_live_note(&state, edits.note);
             let first = engine.frame_observed(&state, |s, e, t| {
                 capture.block(&mut producer, s, e, t, edits)
@@ -428,6 +443,8 @@ mod tests {
         let data = std::fs::read_to_string(&path).unwrap();
         for (block, kind) in [
             (20, "note"),
+            (100, "pad_note"),
+            (190, "pad_note"),
             (250, "parameter"),
             (320, "transport"),
             (510, "state"),

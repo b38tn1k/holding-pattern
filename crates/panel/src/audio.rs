@@ -163,6 +163,7 @@ pub struct Parameters {
     ratchet_shifts: [AtomicI8; VOICES],
     midi_channels: [AtomicU8; VOICES],
     midi_inputs: [AtomicU8; VOICES],
+    pub pad: crate::play_pad::Bus,
     pub live_midi: Arc<crate::midi_input::NoteQueue>,
     choke_groups: [AtomicU8; VOICES],
     sample_slots: [AtomicU32; VOICES],
@@ -255,6 +256,7 @@ impl Parameters {
             ratchet_shifts: Default::default(),
             midi_channels: Default::default(),
             midi_inputs: Default::default(),
+            pad: Default::default(),
             live_midi: Default::default(),
             choke_groups: Default::default(),
             sample_envelopes: Default::default(),
@@ -1382,6 +1384,7 @@ fn build<T: SizedSample + FromSample<f32>>(
     let mut take_producer = crate::take_capture::Producer::default();
     let mut take_resume = false;
     let mut note_generation = 0;
+    let mut pad_player = crate::play_pad::Player::default();
     let mut frame_number = 0u64;
     let mut cv_playback = crate::cv_playback::Playback::default();
     let mut engine = Engine::with_samples(seed, parameters.samples.clone());
@@ -1651,6 +1654,7 @@ fn build<T: SizedSample + FromSample<f32>>(
                             &state,
                             &mut note_generation,
                         );
+                        pad_player.block(&parameters.pad, &mut engine, &state);
                         let resume = std::mem::take(&mut take_resume);
                         if parameters.takes.active() {
                             engine.frame_observed(&state, |s, e, t| {
@@ -1661,6 +1665,7 @@ fn build<T: SizedSample + FromSample<f32>>(
                                     t,
                                     crate::take_capture::BlockEdits {
                                         note: input.0,
+                                        pad_edges: pad_player.edges,
                                         release: input.1,
                                         resume,
                                         scene: scene_scope,

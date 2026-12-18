@@ -2,6 +2,10 @@
 
 Priorities follow the [V1 specification, pp. 23–24](<Flipper One - V1 Product and Engineering Specification.pdf>). MVP completion requires every milestone in this backlog, including UI review, infrastructure, tooling, release verification and physical-device acceptance. The checkboxes below describe remaining work, including the gap between each proof of concept and the full feature. Section numbers refer to the PDF.
 
+## Playable instruments
+
+Scale play and Omnichord now lead the view chooser. The software supports manual strumming, clocked picking, four-direction chord exploration and PTT phrase capture. At physical acceptance, try a one-handed switch between instruments, a slow and a fast strum, and capture while the ensemble runs. [Controls](docs/OVERVIEW.md#play-from-the-front-panel) · [Emulator evidence](docs/Verification.md#scale-play-and-omnichord)
+
 ## What still gates MVP
 
 Physical acceptance for nine milestones is paused until the maintainer has a Flipper One. The tenth open milestone is the final UI review, which follows any changes from device testing. Resume hardware testing when the maintainer confirms the device is available.

@@ -81,6 +81,25 @@ fn display_sequence(panel: &Panel, controls: &Controls) {
 }
 
 fn display(panel: &Panel, controls: &Controls) {
+    panel.set_play_surface(controls.view.playable() && controls.view_cursor.is_none());
+    panel.set_play_settings(controls.pad.settings);
+    panel.set_play_chord(controls.view == crate::controls::View::Omnichord);
+    if controls.view.playable() {
+        panel.set_play_title(controls.play_title().into());
+        panel.set_play_notes(
+            Rc::new(slint::VecModel::from(
+                controls
+                    .pad_notes()
+                    .into_iter()
+                    .map(|n| music::harmony::ROOTS[usize::from(n % 12)].into())
+                    .collect::<Vec<slint::SharedString>>(),
+            ))
+            .into(),
+        );
+        panel.set_play_slot(controls.pad.contact.map_or(-1, |s| s as i32));
+    }
+    panel.set_play_info(controls.play_info().into());
+    panel.set_play_track(controls.channel_names[controls.voice].clone().into());
     let sound = &controls.sound;
     let channel = sound.channels[controls.voice];
     panel.set_state_label(
@@ -369,6 +388,10 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
             Default::default()
         }
     };
+    if duration.is_none() && controls.library.is_none() {
+        controls.view = crate::controls::View::ScalePlay;
+        controls.voice = 2.min(controls.sound.active_channels() - 1);
+    }
     let parameters = Arc::new(Parameters::new(controls.sound));
     if let Some(request) = controls.blend_request.take() {
         parameters.stage_blend(request);
@@ -500,6 +523,25 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
                 if let Some(panel) = weak.upgrade() {
                     {
                         let mut c = controls.borrow_mut();
+                        while let Ok(phrase) = params.pad.phrases.pop() {
+                            let voice = phrase.voice;
+                            let before = music::pattern::InstrumentPhrase::capture(&c.sound, voice);
+                            let original = c.sound.channels[voice];
+                            let _: std::result::Result<(), ()> =
+                                c.edit_written_step(phrase.voice, |s| {
+                                    phrase.apply(s);
+                                    Ok(())
+                                });
+                            c.pad.last_capture = Some(Box::new(crate::play_pad::CaptureUndo {
+                                voice,
+                                before,
+                                after: music::pattern::InstrumentPhrase::capture(&c.sound, voice),
+                                transpose: original.transpose,
+                                pitch_mode: original.pitch_mode,
+                            }));
+                            clients::publish_edit(&mut c, &params);
+                            display(&panel, &c);
+                        }
                         if c.observe_routed_scene(
                             params
                                 .routed_scene_progress
@@ -817,13 +859,58 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
     let file_job = Rc::new(RefCell::new(FileJob::default()));
     let live_controls = Rc::downgrade(&controls);
     let inputs = parameters.clone();
-    panel.on_button_input(move |code, down, pointer| inputs.button_input(code, down, pointer));
+    let edge_controls = controls.clone();
+    let edge_panel = panel.as_weak();
+    panel.on_button_input(move |code, down, pointer| {
+        let mut c = edge_controls.borrow_mut();
+        if c.view.playable() && c.view_cursor.is_none() {
+            if code == 12 && !c.pad.settings && c.pad.capturing != down {
+                c.pad.capturing = down;
+                inputs.pad.send(if down {
+                    crate::play_pad::Command::Capture(c.voice)
+                } else {
+                    crate::play_pad::Command::Finish
+                });
+                if let Some(panel) = edge_panel.upgrade() {
+                    display(&panel, &c);
+                }
+            }
+            return false;
+        }
+        if code == 12 {
+            return false;
+        }
+        inputs.button_input(code, down, pointer)
+    });
     let inputs = parameters.clone();
-    panel.on_release_buttons(move || inputs.release_buttons());
+    let focus = controls.clone();
+    panel.on_release_buttons(move || {
+        inputs.release_buttons();
+        inputs.pad.cancel();
+        let mut c = focus.borrow_mut();
+        c.pad.capturing = false;
+        c.pad.contact = None;
+    });
+    let lift = controls.clone();
+    let bus = parameters.clone();
+    let release_panel = panel.as_weak();
+    panel.on_lift_pad(move || {
+        if let Some(p) = release_panel.upgrade() {
+            p.set_play_slot(-1);
+        }
+        if lift.borrow_mut().pad.contact.take().is_some() {
+            bus.pad.send(crate::play_pad::Command::Lift);
+        }
+    });
+    let nav_bus = parameters.clone();
     let nav_controls = controls.clone();
     let nav_panel = panel.as_weak();
     panel.on_open_views(move || {
         let mut c = nav_controls.borrow_mut();
+        nav_bus.pad.cancel();
+        c.pad.contact = None;
+        c.pad.capturing = false;
+        c.pad.settings = false;
         c.open_views();
         if let Some(panel) = nav_panel.upgrade() {
             display(&panel, &c);
@@ -858,6 +945,16 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
     let pad_panel = panel.as_weak();
     panel.on_move_pad(move |x, y| {
         let mut controls = pad_controls.borrow_mut();
+        if controls.view.playable() && controls.view_cursor.is_none() && !controls.pad.settings {
+            controls.play_touch(x, y, &pad_parameters);
+            clients::publish_edit(&mut controls, &pad_parameters);
+            if let Some(panel) = pad_panel.upgrade() {
+                panel.set_play_slot(controls.pad.contact.map_or(-1, |s| s as i32));
+                panel.set_pad_x(x);
+                panel.set_pad_y(y);
+            }
+            return;
+        }
         if controls.xy_pad
             || controls
                 .library
@@ -903,6 +1000,19 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
             if let Some(panel) = weak.upgrade() {
                 display(&panel, &controls);
             }
+            return;
+        }
+        if controls.view.playable() {
+            if code != 12 {
+                controls.play_button(code, &parameters);
+            }
+            clients::publish_edit(&mut controls, &parameters);
+            if let Some(panel) = weak.upgrade() {
+                display(&panel, &controls);
+            }
+            return;
+        }
+        if code == 12 {
             return;
         }
         parameters.observe_phrases(&mut controls);

@@ -100,7 +100,9 @@ impl Pad {
                 EventSummary::Synchronization(_, SynchronizationCode::SYN_REPORT, _) => {
                     if !self.down {
                         self.wait_for_lift = false;
-                        self.last = None;
+                        if self.last.take().is_some() {
+                            update(-1, -1);
+                        }
                     } else if !self.wait_for_lift {
                         let pos = [self.x.percent(), 100 - self.y.percent()];
                         if self.last != Some(pos) {
@@ -144,8 +146,17 @@ pub(super) fn connect(panel: &crate::ui::Panel) {
                     }
                     if let Some(reader) = &mut pad
                         && let Some(panel) = weak.upgrade()
-                        && reader.poll(|x, y| panel.invoke_move_pad(x, y)).is_err()
+                        && reader
+                            .poll(|x, y| {
+                                if x < 0 {
+                                    panel.invoke_lift_pad()
+                                } else {
+                                    panel.invoke_move_pad(x, y)
+                                }
+                            })
+                            .is_err()
                     {
+                        panel.invoke_lift_pad();
                         pad = None;
                     }
                 },

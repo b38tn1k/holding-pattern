@@ -40,14 +40,16 @@ component Field inherits Rectangle {
 
 component PadSurface inherits TouchArea {
     callback position(int, int);
+    callback lift();
     function report-position() {
         self.position(round(100 * self.mouse-x / (self.width - 1px)),
             100 - round(100 * self.mouse-y / (self.height - 1px)));
     }
     pointer-event(event) => {
         if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) { self.report-position(); }
+        if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) { self.lift(); }
     }
-    moved => { self.report-position(); }
+    moved => { if self.pressed { self.report-position(); } }
 }
 
 export component Panel inherits Window {
@@ -152,8 +154,17 @@ export component Panel inherits Window {
     in property <bool> xy-has-loop;
     in property <int> pad-x;
     in property <int> pad-y;
+    in property <bool> play-surface;
+    in property <bool> play-chord;
+    in property <bool> play-settings;
+    in property <string> play-title;
+    in property <string> play-info;
+    in property <string> play-track;
+    in property <[string]> play-notes;
+    in property <int> play-slot:-1;
+    callback lift-pad();
     callback move-pad(int, int);
-    private property <bool> physical-pad-active: keys.has-focus && (root.xy-pad || (root.morphing && root.touch-morph));
+    private property <bool> physical-pad-active: keys.has-focus && ((root.play-surface && !root.play-settings) || root.xy-pad || (root.morphing && root.touch-morph));
     callback physical-pad-changed(bool);
     changed physical-pad-active => { root.physical-pad-changed(root.physical-pad-active); }
     callback dispatch-button(int, bool);
@@ -179,6 +190,7 @@ export component Panel inherits Window {
         if (text == "v" || text == "V") { return 8; }
         if (text == "b" || text == "B") { return 9; }
         if (text == Key.Escape) { return 10; }
+        if (text == "a" || text == "A") {return 12;}
         if (text == Key.Return) { return 11; }
         return -1;
     }
@@ -380,12 +392,39 @@ export component Panel inherits Window {
         x: 8px; y: 2px; width: min(105px, transport-label.x - 10px); height: 22px;
         clicked => { root.open-views(); }
     }
+    if root.play-surface : Rectangle {
+        background: #141414;
+        TouchArea {}
+        Text { x: 7px; y: 4px; width: 145px; text: root.play-chord ? "Omnichord ▾" : "Scale play ▾";color:white;font-weight:700;font-size:15px;}
+        Text { x: 151px; y: 7px; width: 98px;horizontal-alignment:right;text:root.no-audio?"No audio":root.play-track;color:#ccc;font-size:11px;overflow:elide;}
+        TouchArea { x:0px;y:0px;width:148px;height:26px;clicked=>{root.button(6);} }
+        Rectangle { x:7px;y:28px;width:242px;height:1px;background:#888; }
+        Text { x:8px;y:32px;width:240px;font-size:12px;color:white;text:root.play-info;horizontal-alignment:center;}
+        Rectangle { x:7px;y:55px;width:242px;height:55px;background:#303030;
+            if !root.play-settings : Rectangle {
+                y:22px;height:32px;
+                for note[i] in root.play-notes : Rectangle {
+                    x: parent.width*i/root.play-notes.length; width:parent.width/root.play-notes.length - 1px;
+                    background: i==root.play-slot ? #eee : #484848;
+                    Text{text:note;horizontal-alignment:center;vertical-alignment:center;color:i==root.play-slot ? #111 : white;font-size:10px;}
+                }
+            }
+            Text {x:0px;y:0px;width:parent.width;height:root.play-settings?parent.height:21px;horizontal-alignment:center;vertical-alignment:center;text:root.play-settings?"↑↓ select    ←→ change":root.play-title;font-size:14px;font-weight:700;color:white;}
+            if !root.play-settings : PadSurface { position(x,y)=>{root.move-pad(x,y);} lift=>{root.lift-pad();} }
+        }
+        SmallButton { x:7px;y:118px;width:45px;height:20px;label:root.play-chord?"Scale":"Omni";pressed=>{root.button(5);} }
+        SmallButton { x:55px;y:118px;width:45px;height:20px;label:"Views";pressed=>{root.button(6);} }
+        if !root.play-settings : SmallButton { x:103px;y:118px;width:45px;height:20px;label:"PTT: Rec";held(down)=>{root.button-input(12,down,true);} }
+        SmallButton { x:151px;y:118px;width:45px;height:20px;label:root.play-settings?"Done":"Edit";pressed=>{root.button(8);} }
+        SmallButton { x:199px;y:118px;width:50px;height:20px;label:root.playing?"Pause":"Run";pressed=>{root.button(9);} }
+        if root.play-chord && !root.play-settings : TouchArea {x:7px;y:29px;width:242px;height:24px;clicked=>{root.button(11);} }
+    }
     if root.view-cursor >= 0 : Rectangle {
         x: 0px; y: 27px; width: 256px; height: 117px; background: #141414;
         TouchArea {}
         for label[i] in root.view-names : Rectangle {
-            x: 8px + mod(i,2) * 122px; y: 3px + floor(i / 2) * 21px;
-            width: 118px; height: 19px; background: i == root.view-cursor ? #dddddd : #303030;
+            x: 8px + mod(i,2) * 122px; y: 3px + floor(i / 2) * 18px;
+            width: 118px; height: 17px; background: i == root.view-cursor ? #dddddd : #303030;
             Text { x: 6px; text: label; vertical-alignment: center;
                 color: i == root.view-cursor ? #141414 : #eeeeee; font-size: 11px; }
             TouchArea { clicked => { root.choose-view(i); } }

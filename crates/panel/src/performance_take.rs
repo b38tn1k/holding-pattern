@@ -85,6 +85,11 @@ pub enum Command {
     Scene {
         mix: Box<music::scene::MixerScene>,
     },
+    PadNote {
+        instrument: u8,
+        key: u8,
+        velocity: u8,
+    },
     Note {
         channel: u8,
         key: u8,
@@ -214,6 +219,16 @@ fn render_into(reader: &mut impl BufRead, file: &mut File) -> Result {
                 project.validate()?;
                 mix.recall(&mut state);
                 sample_import::prepare(&bank, &state)?;
+            }
+            Command::PadNote {
+                instrument,
+                key,
+                velocity,
+            } => {
+                if !(1..=music::VOICES as u8).contains(&instrument) || key > 127 || velocity > 127 {
+                    return Err("Invalid pad note".into());
+                }
+                engine.live_note(usize::from(instrument - 1), key, velocity);
             }
             Command::Note {
                 channel,

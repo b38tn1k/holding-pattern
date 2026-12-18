@@ -15,6 +15,9 @@ pub(super) fn snapshot(controls: &Controls) -> Project {
         browser.restore_preview(&mut performance);
     }
     Project {
+        pad_tracks: controls.pad.tracks,
+        touch_grid_pulses: (controls.pad.grid != 0)
+            .then_some(crate::play_pad::GRIDS[controls.pad.grid].0),
         version: music::project::PROJECT_VERSION,
         active_morph: controls
             .library
@@ -274,6 +277,8 @@ mod tests {
         controls.sound.tempo = 151;
         controls.sound.channels[3].freeze = true;
         let mut project = Project {
+            pad_tracks: Default::default(),
+            touch_grid_pulses: None,
             version: music::project::PROJECT_VERSION,
             active_morph: None,
             playback: None,

@@ -1,8 +1,8 @@
 # Holding Pattern backlog status
 
-Updated December 17, 2026 at 12:40 PM EST. **16 of 26 milestones complete.** Physical acceptance for nine milestones is paused until the maintainer has a Flipper One. The final UI review follows device testing. [Open milestone gates](BACKLOG.MD#what-still-gates-mvp)
+Updated December 18, 2026. **16 of 26 MVP milestones complete.** Nine await physical Flipper One acceptance. The final UI review follows any device-driven changes. [Open milestone gates](BACKLOG.MD#what-still-gates-mvp)
 
-**UI release fixtures shipped.** Blank, Detroit, a version 1 project and a 128-step phrase reopened on the desktop and ARM64 panels. All four exported projects and 20-second WAVs matched byte for byte across both targets. The independent offline build reproduced the source archive and all eight JSON/WAV hashes. The AppImage hashes differed. Both QEMU test instances were verified stopped. [Screens and results](docs/Verification.md#ui-baseline-for-four-saved-projects)
+**Scale play and Omnichord are playable on the ARM64 panel.** Scale play opens at launch, and one soft-key press switches to the chord strings. Manual and clocked play, Tonnetz exploration, timing settings and PTT capture are available. The emulator produced stereo audio on both channels, captured six different pitches in an editable phrase, restored the original phrase with Undo and reopened saved controls after restart. [Control guide](docs/OVERVIEW.md#play-from-the-front-panel) · [Verification](docs/Verification.md#scale-play-and-omnichord)
 
 | Area | Complete |
 | --- | ---: |

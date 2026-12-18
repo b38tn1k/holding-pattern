@@ -4,9 +4,26 @@ Holding Pattern is a standalone generative music prototype for the Flipper One. 
 
 Existing installations continue to use the `pulse-garden` data directory, `PULSE_GARDEN_*` settings and `/pulse-garden/` OSC addresses so saved ensembles and controller mappings carry forward. Design PDFs and generated verification captures referenced in the contributor notes live in the development workspace.
 
+## Play from the front panel
+
+Holding Pattern starts on **Scale play** with bass selected where available. Touch the device pad (or drag over the on-screen keys on desktop) to play. The first soft key switches straight between Scale play and **Omnichord**. View opens the chooser with both instruments on its first row. The original sequencer, mixer and library remain accessible below them. A saved in-progress pattern morph resumes in Sequence.
+
+| Control | Scale play | Omnichord |
+| --- | --- | --- |
+| Pad X / Y | Pick a scale degree / change instrument timbre | Pluck crossed chord strings / shape timbre |
+| Left / Right | Previous / next instrument | Previous / next chord in Bank |
+| Up / Down | More / fewer pulses in a sixteen-step cycle | In Bank, increase from Manual for clocked picking and decrease to return |
+| OK | — | Switch Bank and Explore. In Explore, Left flips major/minor, Up selects the relative, Right exchanges the leading tone, Down retraces. Tap the direction legend for the same switch on desktop. |
+| PTT (A on desktop) | Hold while playing to capture a phrase | Same. A chord change is silent until a new pluck or clocked attack. |
+| Edit / Run | Open pad settings / toggle ensemble transport | Same |
+
+In Edit, Up/Down chooses a setting and Left/Right adjusts it. Touch quantise defaults to 1/16, follows the project shuffle, and includes Off for immediate playing. With transport stopped the pad auditions immediately. Manual chord strums follow your hand. The project stores the grid, each track’s chord and hit counts, key and shuffle. Use the Instrument setting to change tracks while strumming.
+
+PTT capture writes a repeating sixteen-step phrase to the selected track. The last attack in each sixteenth supplies its pitch, timing offset and timbre lock. Hold PTT while the transport is running to capture motion around the loop. In Edit choose **Undo last pad capture** and press OK to recover the previous part. Use the musical take recorder to preserve every individual attack and release in a fast strum. Existing project and stereo recording routes remain in Live and Mixer.
+
 ## UI navigation map
 
-![Eight current Holding Pattern panel views](ui-navigation/Views.png)
+![Eight sequencing, mixing and project panel views](ui-navigation/Views.png)
 
 The earlier navigation map includes linked views and 326 panel and browser captures from before the rename. [Open the archived SVG map](ui-navigation/Pulse-Garden-UI.svg) · [Browse archived screenshots](ui-navigation/screenshots) · [Download the ZIP](ui-navigation/Screenshots.zip)
 
@@ -42,9 +59,9 @@ In the simulator, use the D-pad on the device frame. On the desktop, use the arr
 | Fifth soft key | B | Freeze or unfreeze the selected pattern |
 | Back | Backspace | Open Views from a named view. In All controls, return to Tempo or background the app from Tempo |
 
-Loading a saved project or factory ensemble opens **Live**. Each numbered channel has a peak meter. The highlighted number identifies the selected instrument and **m** marks a muted one. Below the meters are the last recalled scene, any queued transition, and the two macro assignments and values. From the overview, Left/Right changes tempo, Down selects Macro A, and OK opens the bass editor. In a one- or two-channel ensemble, OK edits the selected instrument. Back opens Views.
+Loading a project from the library opens **Live**. Each numbered channel has a peak meter. The highlighted number identifies the selected instrument and **m** marks a muted one. Below the meters are the last recalled scene, any queued transition, and the two macro assignments and values. From the overview, Left/Right changes tempo, Down selects Macro A, and OK opens the bass editor. In a one- or two-channel ensemble, OK edits the selected instrument. Back opens Views.
 
-In **All controls**, from **Tempo**, press **Down** to **Tap tempo**, then **Right** to open **Views**. You can also click the heading with the down arrow. Use the D-pad to highlight Live, Instrument, Sequence, Modulation, Mixer, Scenes, Project/settings or All controls, then press **OK**. Up/Down browses controls within the selected view. Back opens the chooser again. Routes such as **Sequence → Track rate** name the view and the row to select. Open **All controls** for the full list. A short View press selects the next instrument.
+In **All controls**, from **Tempo**, press **Down** to **Tap tempo**, then **Right** to open **Views**. You can also click the heading with the down arrow. Use the D-pad to highlight Scale play, Omnichord, Live, Instrument, Sequence, Modulation, Mixer, Scenes, Project/settings or All controls, then press **OK**. Up/Down browses controls within the selected view. Back opens the chooser again. Routes such as **Sequence → Track rate** name the view and the row to select. Open **All controls** for the full list. A short View press selects the next instrument.
 
 Holding a performance button triggers its action once. Release and press again to toggle mute or transport. Tap Left or Right for one step on a numeric sound, mixer or tempo control. Hold the direction for ten steps per key repeat. Release and tap again to fine-tune. The same gesture adjusts a performance macro or a modulation route’s depth, offset and limits. On a model or another list of choices, each repeat advances one entry.
 

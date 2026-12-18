@@ -7,6 +7,10 @@ pub const PROJECT_VERSION: u32 = 7;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "crate::chord_pad::default_tracks")]
+    pub pad_tracks: [crate::chord_pad::Track; crate::VOICES],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch_grid_pulses: Option<u8>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
     #[serde(default = "default_channel_names")]
@@ -139,6 +143,19 @@ fn empty_macros(bank: &[Option<crate::macros::PerformanceMacro>; 2]) -> bool {
 
 impl Project {
     pub fn validate(&self) -> io::Result<()> {
+        if self
+            .touch_grid_pulses
+            .is_some_and(|p| !matches!(p, 0 | 12 | 16 | 24 | 48 | 96))
+        {
+            return Err(invalid("Unsupported touch quantise division"));
+        }
+        if self
+            .pad_tracks
+            .iter()
+            .any(|t| t.chord.is_some_and(|c| c.root >= 12) || t.hits.iter().any(|h| *h > 16))
+        {
+            return Err(invalid("Invalid performance pad track"));
+        }
         let s = &self.performance;
         if s.routed_blend.is_some_and(|blend| !blend.valid()) {
             return Err(invalid("Invalid routed scene endpoints"));

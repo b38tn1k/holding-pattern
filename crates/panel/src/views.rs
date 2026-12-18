@@ -4,6 +4,8 @@ use music::Parameter::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum View {
+    ScalePlay,
+    Omnichord,
     Live,
     Instrument,
     Sequence,
@@ -16,7 +18,9 @@ pub(crate) enum View {
 }
 
 impl View {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
+        Self::ScalePlay,
+        Self::Omnichord,
         Self::Live,
         Self::Instrument,
         Self::Sequence,
@@ -27,8 +31,13 @@ impl View {
         Self::All,
     ];
 
+    pub fn playable(self) -> bool {
+        matches!(self, Self::ScalePlay | Self::Omnichord)
+    }
     pub fn name(self) -> &'static str {
         match self {
+            Self::ScalePlay => "Scale play",
+            Self::Omnichord => "Omnichord",
             Self::Live => "Live",
             Self::Instrument => "Instrument",
             Self::Sequence => "Sequence",
@@ -43,6 +52,7 @@ impl View {
     fn rows(self) -> &'static [Row] {
         use Row::*;
         match self {
+            Self::ScalePlay | Self::Omnichord => &[Param(Tempo)],
             Self::Live => &[
                 Param(Tempo),
                 Macro(0),
@@ -234,8 +244,8 @@ impl Controls {
             return;
         };
         match code {
-            0 => self.view_cursor = Some((index + 6) % 8),
-            1 => self.view_cursor = Some((index + 2) % 8),
+            0 => self.view_cursor = Some((index + View::ALL.len() - 2) % View::ALL.len()),
+            1 => self.view_cursor = Some((index + 2) % View::ALL.len()),
             2 | 3 => self.view_cursor = Some(index ^ 1),
             4 | 5 => self.view_cursor = None,
             11 => self.select_view(index),
