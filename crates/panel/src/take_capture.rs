@@ -25,6 +25,7 @@ enum Mark {
     SceneClock(music::scene::SceneTransport),
     Note(Note),
     Pad(usize, u8, u8),
+    JamTrack(Option<usize>),
     Release,
 }
 
@@ -54,6 +55,7 @@ impl Default for Capture {
 
 #[derive(Default)]
 pub struct Producer {
+    jam_track: Option<usize>,
     last: Option<Performance>,
     timing: Option<Timing>,
 }
@@ -112,6 +114,10 @@ impl Capture {
             if ok && let Some(clock) = engine.pending_scene_clock(state) {
                 ok = mark(Mark::SceneClock(clock));
             }
+            if (start && engine.jam_track().is_some()) || producer.jam_track != engine.jam_track() {
+                ok = ok && mark(Mark::JamTrack(engine.jam_track()));
+            }
+            producer.jam_track = engine.jam_track();
             if ok && edits.release {
                 ok = mark(Mark::Release);
             }
@@ -218,6 +224,9 @@ impl Take {
                                 ),
                             },
                             Mark::Clock(timing) => Command::Clock { timing },
+                            Mark::JamTrack(track) => Command::JamTrack {
+                                instrument: track.map(|v| v as u8 + 1),
+                            },
                             Mark::Pad(voice, key, velocity) => Command::PadNote {
                                 instrument: voice as u8 + 1,
                                 key,

@@ -7,10 +7,21 @@ pub struct Triad {
     pub minor: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Track {
     pub chord: Option<Triad>,
     pub hits: [u8; 2],
+    #[serde(default)]
+    pub octave: i8,
+}
+impl Default for Track {
+    fn default() -> Self {
+        Self {
+            chord: None,
+            hits: [4, 0],
+            octave: 0,
+        }
+    }
 }
 pub fn default_tracks(tracks: &[Track; crate::VOICES]) -> bool {
     tracks.iter().all(|t| *t == Track::default())

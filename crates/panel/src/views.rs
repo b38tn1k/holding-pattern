@@ -4,7 +4,7 @@ use music::Parameter::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum View {
-    ScalePlay,
+    Jam,
     Omnichord,
     Live,
     Instrument,
@@ -19,7 +19,7 @@ pub(crate) enum View {
 
 impl View {
     pub const ALL: [Self; 10] = [
-        Self::ScalePlay,
+        Self::Jam,
         Self::Omnichord,
         Self::Live,
         Self::Instrument,
@@ -32,11 +32,11 @@ impl View {
     ];
 
     pub fn playable(self) -> bool {
-        matches!(self, Self::ScalePlay | Self::Omnichord)
+        matches!(self, Self::Jam | Self::Omnichord)
     }
     pub fn name(self) -> &'static str {
         match self {
-            Self::ScalePlay => "Scale play",
+            Self::Jam => "Jam",
             Self::Omnichord => "Omnichord",
             Self::Live => "Live",
             Self::Instrument => "Instrument",
@@ -52,7 +52,7 @@ impl View {
     fn rows(self) -> &'static [Row] {
         use Row::*;
         match self {
-            Self::ScalePlay | Self::Omnichord => &[Param(Tempo)],
+            Self::Jam | Self::Omnichord => &[Param(Tempo)],
             Self::Live => &[
                 Param(Tempo),
                 Macro(0),

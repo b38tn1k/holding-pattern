@@ -192,6 +192,7 @@ pub struct Parameters {
     pub meter_peaks: [AtomicU32; VOICES + 2],
     pub route_offsets: [[AtomicI16; 2]; VOICES],
     pub display_steps: [AtomicU8; VOICES],
+    pub jam_step: AtomicU8,
     pub bar_beat: AtomicU64,
     pub gesture_tick: AtomicU64,
     pub free_gesture_tick: AtomicU64,
@@ -285,6 +286,7 @@ impl Parameters {
             meter_peaks: array::from_fn(|_| 0.into()),
             route_offsets: array::from_fn(|_| array::from_fn(|_| i16::MIN.into())),
             display_steps: array::from_fn(|_| u8::MAX.into()),
+            jam_step: 0.into(),
             bar_beat: AtomicU64::new(0),
             gesture_tick: 0.into(),
             free_gesture_tick: 0.into(),
@@ -1770,6 +1772,10 @@ fn build<T: SizedSample + FromSample<f32>>(
                 std::sync::atomic::Ordering::Relaxed,
             );
             let (bar, beat) = state.meter.position(engine.transport_step());
+            parameters.jam_step.store(
+                (engine.transport_step() % 16) as u8,
+                std::sync::atomic::Ordering::Relaxed,
+            );
             parameters.bar_beat.store(
                 (bar << 8) | u64::from(beat),
                 std::sync::atomic::Ordering::Relaxed,

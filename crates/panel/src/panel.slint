@@ -156,6 +156,11 @@ export component Panel inherits Window {
     in property <int> pad-y;
     in property <bool> play-surface;
     in property <bool> play-chord;
+    in property <[string]> jam-tracks;
+    in property <int> jam-selected;
+    in property <int> jam-step;
+    in property <[bool]> jam-hits;
+    property <bool> jam-page: root.play-surface && !root.play-settings && !root.play-chord;
     in property <bool> play-settings;
     in property <string> play-title;
     in property <string> play-info;
@@ -395,24 +400,38 @@ export component Panel inherits Window {
     if root.play-surface : Rectangle {
         background: #141414;
         TouchArea {}
-        Text { x: 7px; y: 4px; width: 145px; text: root.play-chord ? "Omnichord ▾" : "Scale play ▾";color:white;font-weight:700;font-size:15px;}
+        Text { x: 7px; y: 4px; width: 145px; text: root.play-chord ? "Omnichord ▾" : "Jam ▾";color:white;font-weight:700;font-size:15px;}
         Text { x: 151px; y: 7px; width: 98px;horizontal-alignment:right;text:root.no-audio?"No audio":root.play-track;color:#ccc;font-size:11px;overflow:elide;}
         TouchArea { x:0px;y:0px;width:148px;height:26px;clicked=>{root.button(6);} }
         Rectangle { x:7px;y:28px;width:242px;height:1px;background:#888; }
-        Text { x:8px;y:32px;width:240px;font-size:12px;color:white;text:root.play-info;horizontal-alignment:center;}
-        Rectangle { x:7px;y:55px;width:242px;height:55px;background:#303030;
+        if root.jam-page : Rectangle {
+            x:7px; y:30px; width:242px; height:19px;
+            for name[i] in root.jam-tracks : Rectangle {
+                x: parent.width*i/4; width:parent.width/4 - 1px; background:i==root.jam-selected ? #eee : #383838;
+                Text { text:name; horizontal-alignment:center; vertical-alignment:center; overflow:elide; font-size:11px; color:i==root.jam-selected ? #111 : white; }
+            }
+        }
+        if root.jam-page : Rectangle {
+            x:7px; y:106px; width:242px; height:7px;
+            for hit[i] in root.jam-hits : Rectangle {
+                x:parent.width*i/16; width:parent.width/16 - 1px; background:hit ? #bbb : #353535;
+                border-width:i==root.jam-step ? 2px : 0px; border-color:white;
+            }
+        }
+        Text { x:8px;y:root.jam-page?51px:32px;width:240px;font-size:12px;color:white;text:root.play-info;horizontal-alignment:center;}
+        Rectangle { x:7px;y:root.jam-page?71px:55px;width:242px;height:root.jam-page?31px:55px;background:#303030;
             if !root.play-settings : Rectangle {
-                y:22px;height:32px;
+                y:root.jam-page?0px:22px;height:root.jam-page?31px:32px;
                 for note[i] in root.play-notes : Rectangle {
                     x: parent.width*i/root.play-notes.length; width:parent.width/root.play-notes.length - 1px;
                     background: i==root.play-slot ? #eee : #484848;
                     Text{text:note;horizontal-alignment:center;vertical-alignment:center;color:i==root.play-slot ? #111 : white;font-size:10px;}
                 }
             }
-            Text {x:0px;y:0px;width:parent.width;height:root.play-settings?parent.height:21px;horizontal-alignment:center;vertical-alignment:center;text:root.play-settings?"↑↓ select    ←→ change":root.play-title;font-size:14px;font-weight:700;color:white;}
+            if !root.jam-page : Text {x:0px;y:0px;width:parent.width;height:root.play-settings?parent.height:21px;horizontal-alignment:center;vertical-alignment:center;text:root.play-settings?"↑↓ select    ←→ change":root.play-title;font-size:14px;font-weight:700;color:white;}
             if !root.play-settings : PadSurface { position(x,y)=>{root.move-pad(x,y);} lift=>{root.lift-pad();} }
         }
-        SmallButton { x:7px;y:118px;width:45px;height:20px;label:root.play-chord?"Scale":"Omni";pressed=>{root.button(5);} }
+        SmallButton { x:7px;y:118px;width:45px;height:20px;label:root.play-chord?"Jam":"Omni";pressed=>{root.button(5);} }
         SmallButton { x:55px;y:118px;width:45px;height:20px;label:"Views";pressed=>{root.button(6);} }
         if !root.play-settings : SmallButton { x:103px;y:118px;width:45px;height:20px;label:"PTT: Rec";held(down)=>{root.button-input(12,down,true);} }
         SmallButton { x:151px;y:118px;width:45px;height:20px;label:root.play-settings?"Done":"Edit";pressed=>{root.button(8);} }

@@ -149,11 +149,11 @@ impl Project {
         {
             return Err(invalid("Unsupported touch quantise division"));
         }
-        if self
-            .pad_tracks
-            .iter()
-            .any(|t| t.chord.is_some_and(|c| c.root >= 12) || t.hits.iter().any(|h| *h > 16))
-        {
+        if self.pad_tracks.iter().any(|t| {
+            !(-2..=3).contains(&t.octave)
+                || t.chord.is_some_and(|c| c.root >= 12)
+                || t.hits.iter().any(|h| *h > 16)
+        }) {
             return Err(invalid("Invalid performance pad track"));
         }
         let s = &self.performance;

@@ -85,6 +85,9 @@ pub enum Command {
     Scene {
         mix: Box<music::scene::MixerScene>,
     },
+    JamTrack {
+        instrument: Option<u8>,
+    },
     PadNote {
         instrument: u8,
         key: u8,
@@ -219,6 +222,12 @@ fn render_into(reader: &mut impl BufRead, file: &mut File) -> Result {
                 project.validate()?;
                 mix.recall(&mut state);
                 sample_import::prepare(&bank, &state)?;
+            }
+            Command::JamTrack { instrument } => {
+                if instrument.is_some_and(|v| !(1..=music::VOICES as u8).contains(&v)) {
+                    return Err("Invalid jam instrument".into());
+                }
+                engine.set_jam_track(instrument.map(|v| usize::from(v - 1)));
             }
             Command::PadNote {
                 instrument,

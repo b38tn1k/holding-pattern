@@ -30,6 +30,9 @@ pub struct Surface {
     pub grid: usize,
     pub contact: Option<usize>,
     pub capturing: bool,
+    pub center: bool,
+    pub octave_anchor: Option<i32>,
+    pub suppress_touch: bool,
 }
 
 pub struct CaptureUndo {
@@ -48,10 +51,16 @@ pub enum Command {
         grid: u8,
         hits: u8,
     },
+    Jam {
+        voice: usize,
+        pitch: u8,
+        grid: u8,
+        hits: u8,
+    },
     Density(u8),
     Retune(u8),
     Lift,
-    Capture(usize),
+    Capture(usize, bool),
     Finish,
 }
 
@@ -126,6 +135,9 @@ pub struct Player {
     selected: Option<(usize, u8, u8, u8)>,
     sounding: Option<(usize, u8)>,
     pending: bool,
+    rhythmic: bool,
+    jam: bool,
+    recording_jam: Option<usize>,
     lifted: bool,
     take: Option<Phrase>,
     finish_pending: bool,
@@ -154,6 +166,18 @@ impl Player {
             && epoch == gen_now
         {
             match cmd {
+                Command::Jam {
+                    voice,
+                    pitch,
+                    grid,
+                    hits,
+                } => {
+                    self.selected = Some((voice, pitch, grid, hits));
+                    self.jam = true;
+                    self.rhythmic = state.running && grid > 0;
+                    self.pending = !self.rhythmic;
+                    self.lifted = false;
+                }
                 Command::Note {
                     voice,
                     pitch,
@@ -161,6 +185,8 @@ impl Player {
                     hits,
                 } => {
                     self.selected = Some((voice, pitch, grid, hits));
+                    self.jam = false;
+                    self.rhythmic = false;
                     self.pending = true;
                     self.lifted = false;
                 }
@@ -175,7 +201,8 @@ impl Player {
                     }
                 }
                 Command::Lift => self.lifted = true,
-                Command::Capture(v) => {
+                Command::Capture(v, jam) => {
+                    self.recording_jam = jam.then_some(v);
                     self.take = Some(Phrase {
                         voice: v,
                         ..Default::default()
@@ -186,12 +213,18 @@ impl Player {
         }
         if self.finish_pending && !self.pending {
             self.finish_pending = false;
+            self.recording_jam = None;
             if let Some(phrase) = self.take.take()
                 && phrase.notes.iter().any(|n| *n != 0)
             {
                 let _ = bus.phrases.force_push(phrase);
             }
         }
+        engine.set_jam_track(self.recording_jam.or_else(|| {
+            self.selected
+                .filter(|_| self.jam && !self.lifted)
+                .map(|s| s.0)
+        }));
         if self.selected.is_none() && self.take.is_none() {
             return;
         }
@@ -207,9 +240,14 @@ impl Player {
         }
         let due = self.pending
             && (grid == 0 || !state.running || pulse.is_some_and(|p| p % u64::from(grid) == 0));
+        let interval = if self.rhythmic { u64::from(grid) } else { 24 };
         let repeat = hits > 0
-            && pulse
-                .is_some_and(|p| p % 24 == 0 && music::generative::euclidean(p / 24, 16, hits, 0));
+            && (self.rhythmic || grid == 0)
+            && pulse.is_some_and(|p| {
+                p % interval == 0
+                    && (p.saturating_sub(interval - 1).div_ceil(24)..=p / 24)
+                        .any(|step| music::generative::euclidean(step, 16, hits, 0))
+            });
         if due || (!self.pending && repeat) {
             self.release(engine);
             self.edges[1] = Some((voice, pitch, 104));
@@ -253,14 +291,19 @@ impl Controls {
         })
     }
     pub fn pad_notes(&self) -> Vec<u8> {
-        if self.view == View::Omnichord {
+        let notes: Vec<u8> = if self.view == View::Omnichord {
             (0..6).map(|i| self.play_chord().string(i)).collect()
         } else {
             keybed(self.play_key())
-        }
+        };
+        let shift = i16::from(self.pad.tracks[self.voice].octave) * 12;
+        notes
+            .into_iter()
+            .map(|n| (i16::from(n) + shift) as u8)
+            .collect()
     }
     pub fn play_title(&self) -> String {
-        if self.view == View::ScalePlay {
+        if self.view == View::Jam {
             format!(
                 "{} {}",
                 ROOTS[self.play_key().root as usize],
@@ -272,6 +315,19 @@ impl Controls {
     }
     pub fn play_touch(&mut self, x: i32, y: i32, p: &Parameters) {
         let chord = self.view == View::Omnichord;
+        if self.pad.center {
+            self.pad.suppress_touch = true;
+            let anchor = self.pad.octave_anchor.get_or_insert(y);
+            if (y - *anchor).abs() >= 28 {
+                let octave = &mut self.pad.tracks[self.voice].octave;
+                *octave = (*octave + (y - *anchor).signum() as i8).clamp(-2, 3);
+                *anchor = y;
+            }
+            return;
+        }
+        if self.pad.suppress_touch {
+            return;
+        }
         let notes = self.pad_notes();
         if notes.is_empty() {
             return;
@@ -287,6 +343,22 @@ impl Controls {
                 hits: self.pad.tracks[self.voice].hits[usize::from(chord)],
             })
         };
+        if !chord {
+            if old != Some(slot) {
+                let grid = GRIDS[self.pad.grid].0;
+                if old.is_some() && grid != 0 && self.sound.running {
+                    p.pad.send(Command::Retune(notes[slot]));
+                } else {
+                    p.pad.send(Command::Jam {
+                        voice: self.voice,
+                        pitch: notes[slot],
+                        grid,
+                        hits: self.pad.tracks[self.voice].hits[0],
+                    });
+                }
+            }
+            return;
+        }
         if old != Some(slot) {
             if let Some(from) = old.filter(|_| chord) {
                 if slot > from {
@@ -324,8 +396,18 @@ impl Controls {
                 _ => format!("Instrument   {}", self.channel_names[self.voice]),
             };
         }
+        if self.pad.center {
+            return format!("Octave {:+}   ↑↓ slide", self.pad.tracks[self.voice].octave);
+        }
         if self.pad.capturing {
             return "Recording  ·  release PTT to keep".into();
+        }
+        if !chord {
+            return format!(
+                "{}   {n}/16   Y Timbre {}",
+                self.play_title(),
+                self.sound.channels[self.voice].timbre
+            );
         }
         if chord && self.pad.explore {
             let c = self.play_chord();
@@ -408,11 +490,7 @@ impl Controls {
                 p.pad.cancel();
                 self.pad.contact = None;
                 self.pad.settings = false;
-                self.view = if chord {
-                    View::ScalePlay
-                } else {
-                    View::Omnichord
-                };
+                self.view = if chord { View::Jam } else { View::Omnichord };
             }
             11 if self.pad.settings => self.pad.settings = false,
             11 if chord => self.pad.explore = !self.pad.explore,
@@ -479,7 +557,7 @@ impl Controls {
         if let (Some(previous), Some(slot)) = (previous_chord, self.pad.contact)
             && previous != self.play_chord()
         {
-            p.pad.send(Command::Retune(self.play_chord().string(slot)));
+            p.pad.send(Command::Retune(self.pad_notes()[slot]));
         }
     }
 }
@@ -504,7 +582,7 @@ mod tests {
         let mut releases = Vec::new();
         for frame in (0..(SAMPLE_RATE as usize / 4)).step_by(BLOCK) {
             if frame == BLOCK * 8 {
-                bus.send(Command::Capture(2));
+                bus.send(Command::Capture(2, false));
                 bus.send(Command::Note {
                     voice: 2,
                     pitch: 60,
@@ -533,6 +611,50 @@ mod tests {
         let phrase = bus.phrases.pop().unwrap();
         assert_eq!(phrase.notes[1], 60);
         assert_eq!(phrase.offsets[1], 0);
+    }
+
+    #[test]
+    fn jam_records_only_euclidean_attacks_with_the_current_pitch_and_timbre() {
+        let mut c = Controls::default();
+        c.view = View::Jam;
+        let v = c.voice;
+        c.sound.running = true;
+        c.pad.tracks[v].hits[0] = 3;
+        let p = Parameters::new(c.sound);
+        let mut engine = Engine::new(7);
+        let mut player = Player::default();
+        p.pad.send(Command::Capture(v, true));
+        c.play_touch(0, 20, &p);
+        let mut struck = vec![];
+        let mut moved = false;
+        while engine.transport_step() < 15 {
+            if engine.transport_step() == 8 && !moved {
+                c.play_touch(50, 80, &p);
+                moved = true;
+            }
+            player.block(&p.pad, &mut engine, &c.sound);
+            if let Some((_, pitch, _)) = player.edges[1] {
+                struck.push(pitch);
+            }
+            for _ in 0..BLOCK {
+                engine.frame(&c.sound);
+            }
+        }
+        p.pad.send(Command::Finish);
+        player.block(&p.pad, &mut engine, &c.sound);
+        let take = p.pad.phrases.pop().unwrap();
+        // Capture and touch arrive on consecutive audio blocks, just after step zero.
+        assert_eq!(
+            struck,
+            [c.pad_notes()[0], c.pad_notes()[c.pad.contact.unwrap()]]
+        );
+        assert_eq!(take.notes.iter().filter(|n| **n > 0).count(), 2);
+        assert_eq!((take.timbre[6], take.timbre[11]), (21, 81));
+        c.pad.center = true;
+        c.play_touch(50, 10, &p);
+        c.play_touch(50, 50, &p);
+        assert_eq!(c.pad.tracks[v].octave, 1);
+        assert!(p.pad.events.is_empty());
     }
 
     #[test]

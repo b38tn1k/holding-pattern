@@ -110,6 +110,7 @@ pub struct Strike {
 }
 
 pub struct Engine {
+    jam_track: Option<usize>,
     live_strikes: [Option<music::Event>; VOICES],
     live_inputs: [u8; VOICES],
     pending_keys: [Option<music::midi::Note>; 16],
@@ -167,6 +168,7 @@ impl Engine {
         processors: &[processors::ProcessorFactory],
     ) -> Self {
         Self {
+            jam_track: None,
             live_strikes: [None; VOICES],
             live_inputs: [0; VOICES],
             pending_keys: [None; 16],
@@ -297,6 +299,14 @@ impl Engine {
 
     pub fn transport_pulse(&self) -> u64 {
         self.clock.pulse_position() as u64
+    }
+
+    /// Let a performer play one track while the ensemble clock and all other tracks continue.
+    pub fn set_jam_track(&mut self, voice: Option<usize>) {
+        self.jam_track = voice.filter(|v| *v < VOICES);
+    }
+    pub fn jam_track(&self) -> Option<usize> {
+        self.jam_track
     }
 
     pub fn transport_step(&self) -> u64 {
@@ -625,7 +635,10 @@ impl Engine {
     }
     fn render_instruments(&mut self, state: &Performance) {
         let mut effective = None;
-        let events = self.schedule_with_modulation(state, &mut effective);
+        let mut events = self.schedule_with_modulation(state, &mut effective);
+        if let Some(voice) = self.jam_track {
+            events[voice] = None;
+        }
         let pulse = self.clock.pulse_position();
         let grid = effective.as_ref().unwrap_or(state);
         let divisions = std::array::from_fn(|index| {
