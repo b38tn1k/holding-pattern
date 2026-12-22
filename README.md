@@ -50,7 +50,7 @@ MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM
 ```
 ## Vibes
 
-![Four-track Jam controls. Select a track and Euclidean density with the D-pad, play pitch and timbre on the touchpad, and hold PTT to record a loop.](docs/concept/jam.png)
+![Four-track Jam controls. Select a track and Euclidean density with the D-pad, play pitch and assigned expression on the touchpad, and hold PTT to keep a loop variation.](docs/concept/jam.png)
 
 ![Scale play with quantised pitch and adjustable rhythm density](docs/concept/scale-play.png)
 

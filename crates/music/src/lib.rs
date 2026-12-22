@@ -41,4 +41,5 @@ pub mod note_routing;
 
 pub mod chord_pad;
 pub mod control_clock;
+pub mod jam;
 pub mod playback;

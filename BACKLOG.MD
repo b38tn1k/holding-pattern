@@ -4,7 +4,7 @@ Priorities follow the [V1 specification, pp. 23–24](<Flipper One - V1 Product 
 
 ## Playable instruments
 
-Jam and Omnichord lead the view chooser. Jam shows four tracks and a sixteen-step loop. Pad X selects the next rhythmic attack’s pitch, Y controls Plaits timbre, and PTT captures the resulting riff. Test center-held octave swipes on the physical pad. The software supports manual strumming, clocked picking, four-direction chord exploration and PTT phrase capture. At physical acceptance, try a one-handed switch between instruments, a slow and a fast strum, and capture while the ensemble runs. [Controls](docs/OVERVIEW.md#play-from-the-front-panel) · [Emulator evidence](docs/Verification.md#scale-play-and-omnichord)
+Jam and Omnichord lead the view chooser. Jam shows four tracks and a sixteen-step loop. Pad X selects the next rhythmic attack’s pitch, Y sweeps one or two assigned parameters, and PTT keeps each riff in a project-local loop bank. Edit stops or starts just the focused loop. View opens loop selection, track setup and scene cycling. Test center-held octave swipes on the physical pad. The software supports manual strumming, clocked picking, four-direction chord exploration and PTT phrase capture. At physical acceptance, try a one-handed switch between instruments, a slow and a fast strum, and capture while the ensemble runs. [Controls](docs/OVERVIEW.md#play-from-the-front-panel) · [Emulator evidence](docs/Verification.md#scale-play-and-omnichord)
 
 ## What still gates MVP
 

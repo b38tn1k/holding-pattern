@@ -111,6 +111,7 @@ pub struct Strike {
 
 pub struct Engine {
     jam_track: Option<usize>,
+    live_expression: Option<usize>,
     live_strikes: [Option<music::Event>; VOICES],
     live_inputs: [u8; VOICES],
     pending_keys: [Option<music::midi::Note>; 16],
@@ -129,6 +130,11 @@ pub struct Engine {
     scheduled_pulse: Option<u64>,
     scene_clock: Option<(u32, music::scene::SceneTransport)>,
     removed_voices: u8,
+    pub stopped_loops: u8,
+    clip_slots: [Option<u8>; VOICES],
+    origins: [[u64; music::jam::SLOTS + 1]; VOICES],
+    restart_tokens: [u8; VOICES],
+    clip_keys: [Option<u8>; VOICES],
     repeats: [Option<(music::Event, u64, u64, u64)>; VOICES],
     last_subdivision: [u8; VOICES],
     channel_peaks: [f32; VOICES],
@@ -169,6 +175,7 @@ impl Engine {
     ) -> Self {
         Self {
             jam_track: None,
+            live_expression: None,
             live_strikes: [None; VOICES],
             live_inputs: [0; VOICES],
             pending_keys: [None; 16],
@@ -187,6 +194,11 @@ impl Engine {
             scheduled_pulse: None,
             scene_clock: None,
             removed_voices: 0,
+            stopped_loops: 0,
+            clip_slots: [None; VOICES],
+            origins: Default::default(),
+            restart_tokens: [0; VOICES],
+            clip_keys: [None; VOICES],
             repeats: [None; VOICES],
             last_subdivision: [0; VOICES],
             channel_peaks: [0.0; VOICES],
@@ -208,6 +220,9 @@ impl Engine {
             clock: self.clock.checkpoint(),
             modulation: self.modulation,
             removed_voices: self.removed_voices,
+            stopped_loops: self.stopped_loops,
+            origins: self.origins,
+            restart_tokens: self.restart_tokens,
             repeats: self.repeats,
             last_subdivision: self.last_subdivision,
         }
@@ -226,6 +241,11 @@ impl Engine {
         self.modulation = saved.modulation;
         self.scene_clock = None;
         self.removed_voices = saved.removed_voices;
+        self.stopped_loops = saved.stopped_loops;
+        self.origins = saved.origins;
+        self.restart_tokens = saved.restart_tokens;
+        self.clip_slots.fill(None);
+        self.clip_keys.fill(None);
         self.repeats = saved.repeats;
         self.last_subdivision = saved.last_subdivision;
         self.position = BLOCK;
@@ -297,11 +317,27 @@ impl Engine {
         self.modulation.gesture_tick(free)
     }
 
+    pub fn upcoming_fraction(&self, state: &Performance) -> f64 {
+        let mut clock = if self.restart == state.restart {
+            self.clock.clone()
+        } else {
+            Clock::new(SAMPLE_RATE)
+        };
+        let t = self.block_transport(state);
+        clock.schedule_block(BLOCK, t.tempo, state.running, t.swing, self.timing);
+        clock.pulse_position()
+    }
     pub fn transport_pulse(&self) -> u64 {
         self.clock.pulse_position() as u64
     }
 
     /// Let a performer play one track while the ensemble clock and all other tracks continue.
+    pub fn live_expression(&self) -> Option<usize> {
+        self.live_expression
+    }
+    pub fn set_live_expression(&mut self, v: Option<usize>) {
+        self.live_expression = v;
+    }
     pub fn set_jam_track(&mut self, voice: Option<usize>) {
         self.jam_track = voice.filter(|v| *v < VOICES);
     }
@@ -309,6 +345,9 @@ impl Engine {
         self.jam_track
     }
 
+    pub fn loop_origin(&self, v: usize, slot: u8) -> u64 {
+        self.origins[v][usize::from(slot).min(music::jam::SLOTS)]
+    }
     pub fn transport_step(&self) -> u64 {
         self.clock.position()
     }
@@ -328,6 +367,9 @@ impl Engine {
         self.modulation.restart_transport();
         self.clock = Clock::new(SAMPLE_RATE);
         self.scene_clock = None;
+        self.origins = Default::default();
+        self.clip_slots.fill(None);
+        self.clip_keys.fill(None);
         self.repeats.fill(None);
         self.last_subdivision.fill(0);
         self.ensemble = Ensemble::new(self.seed);
@@ -541,6 +583,7 @@ impl Engine {
         self.scene_clock = None;
         if state.restart != self.restart {
             self.reset_transport();
+            self.restart_tokens = state.jam.restarts;
             self.restart = state.restart;
         }
         self.modulation
@@ -569,6 +612,29 @@ impl Engine {
         if let Some(pulse) = pulse {
             events = self.ensemble.dispatch_pulse(pulse, state);
         }
+        let was_stopped = self.stopped_loops;
+        let changed = was_stopped ^ state.jam.stopped;
+        for v in 0..state.active_channels() {
+            let bit = 1 << v;
+            let restart = self.restart_tokens[v] != state.jam.restarts[v];
+            if (restart || changed & bit != 0)
+                && (!state.running
+                    || state.jam.grids[v].due(
+                        pulse,
+                        state,
+                        v,
+                        self.loop_origin(v, state.jam.slots[v]),
+                    ))
+            {
+                self.stopped_loops = (self.stopped_loops & !bit) | (state.jam.stopped & bit);
+                if restart {
+                    self.origins[v][usize::from(state.jam.slots[v]).min(music::jam::SLOTS)] =
+                        pulse.unwrap_or_else(|| self.transport_pulse());
+                    self.restart_tokens[v] = state.jam.restarts[v];
+                    self.clip_slots[v] = None;
+                }
+            }
+        }
         let previous = self.removed_voices;
         let inactive = (0xff_u16 << state.active_channels()) as u8;
         let removed = state.removed_voices | inactive;
@@ -580,10 +646,10 @@ impl Engine {
         }
         for (i, event) in events.iter_mut().enumerate() {
             let bit = 1 << i;
-            if self.removed_voices & bit != 0 {
+            if (self.removed_voices | self.stopped_loops) & bit != 0 {
                 *event = None;
                 self.repeats[i] = None;
-                if previous & bit == 0 {
+                if (previous | was_stopped) & bit == 0 {
                     let synth = &mut self.synths[i];
                     synth.synthesis.release_sustained();
                     synth.sampler.release_sustained();
@@ -634,12 +700,63 @@ impl Engine {
         self.position = BLOCK;
     }
     fn render_instruments(&mut self, state: &Performance) {
+        let previous_time = (self.clock.pulse_position() * 256.) as u64;
         let mut effective = None;
         let mut events = self.schedule_with_modulation(state, &mut effective);
         if let Some(voice) = self.jam_track {
             events[voice] = None;
         }
         let pulse = self.clock.pulse_position();
+        let now = (pulse * 256.) as u64;
+        let mut clip_attacks = 0u8;
+        for (v, event) in events.iter_mut().enumerate() {
+            let active = state.jam.motion[v].as_ref().filter(|m| {
+                m.strokes.count > 0
+                    && state.running
+                    && self.jam_track != Some(v)
+                    && v < state.active_channels()
+                    && (self.stopped_loops | self.removed_voices) & (1 << v) == 0
+            });
+            let slot = active.map(|_| state.jam.slots[v]);
+            let joined = slot != self.clip_slots[v];
+            if joined {
+                if let Some(key) = self.clip_keys[v].take() {
+                    self.synths[v].release_live(Some(key));
+                }
+                self.external_gate_ends[v] = 0.;
+                self.clip_slots[v] = slot;
+            }
+            let Some(m) = active else { continue };
+            *event = None;
+            let length = m.span() * 256;
+            let offset = (self.loop_origin(v, state.jam.slots[v]) % m.span()) * 256;
+            let phase = |ticks: u64| ((ticks % length + length - offset) % length) as u32;
+            let to = phase(now);
+            let mut from = phase(previous_time);
+            if joined || now < previous_time || now.saturating_sub(previous_time) > 256 {
+                from = self.scheduled_pulse.map_or(to, |p| phase(p * 256));
+            }
+            if let Some(pitch) = m.strokes.edge(from, to, joined || now < previous_time) {
+                if let Some(old) = self.clip_keys[v].take() {
+                    self.synths[v].release_live(Some(old));
+                }
+                self.external_gate_ends[v] = 0.;
+                if pitch > 0 && !state.channels[v].mute {
+                    *event = Some(music::Event {
+                        note: i16::from(pitch),
+                        velocity: 104,
+                        accent: 100,
+                        ratchets: 1,
+                        gate: 100,
+                        duration: 1,
+                        glide_ms: 0,
+                        patch_locks: [None; 8],
+                    });
+                    self.clip_keys[v] = Some(pitch);
+                    clip_attacks |= 1 << v;
+                }
+            }
+        }
         let grid = effective.as_ref().unwrap_or(state);
         let divisions = std::array::from_fn(|index| {
             self.repeats[index].map_or_else(
@@ -711,6 +828,24 @@ impl Engine {
         self.rendered_plaits = 0;
         for (index, synth) in self.synths.iter_mut().enumerate() {
             let mut channel = state.channels[index];
+            if state.running
+                && self.jam_track != Some(index)
+                && self.live_expression != Some(index)
+                && self.stopped_loops & (1 << index) == 0
+                && let Some(motion) = &state.jam.motion[index]
+            {
+                let value = motion.value(
+                    (pulse as u64 % motion.span() + motion.span()
+                        - self.origins[index]
+                            [usize::from(state.jam.slots[index]).min(music::jam::SLOTS)]
+                            % motion.span())
+                        % motion.span(),
+                );
+                motion.axis.set(&mut channel, value);
+                if let Some(second) = motion.secondary {
+                    second.set(&mut channel, value);
+                }
+            }
             if index < active {
                 synth.channel_release = 28;
             } else if channel.sample_slot != 0 && synth.sampler.active_voices() != 0 {
@@ -747,7 +882,11 @@ impl Engine {
                 let duration = e
                     .sounding_pulses(divisions[index])
                     .unwrap_or_else(|| divisions[index] as f64 / (2. * f64::from(e.ratchets)));
-                self.external_gate_ends[index] = pulse + duration;
+                self.external_gate_ends[index] = if clip_attacks & (1 << index) != 0 {
+                    f64::INFINITY
+                } else {
+                    pulse + duration
+                };
                 self.strikes[index] = Some(Strike {
                     note: e.note,
                     velocity: e.velocity,
@@ -767,7 +906,7 @@ impl Engine {
                 channel,
                 event: hit,
                 running: state.running,
-                live_hit: incoming.is_some(),
+                live_hit: incoming.is_some() || clip_attacks & (1 << index) != 0,
                 pulse,
                 step_pulses: divisions[index],
                 clip: self.samples.clip(channel.sample_slot).unwrap_or_default(),

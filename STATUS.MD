@@ -1,8 +1,8 @@
 # Holding Pattern backlog status
 
-Updated December 18, 2026 at 12:47 AM EST. **16 of 26 MVP milestones complete.** Nine await a physical Flipper One. The final UI review follows any device-driven changes. [Open gates](BACKLOG.MD#what-still-gates-mvp)
+Updated December 21, 2026 at 08:52 PM EST. **Paused at the maintainer’s request after the performance UX build.** **16 of 26 MVP milestones are complete.** Nine await a physical Flipper One. The final UI review follows device-driven changes. [Open gates](BACKLOG.MD#what-still-gates-mvp)
 
-**Four-track Jam now opens at launch.** X chooses the pitch for the next Euclidean pulse, Y shapes Plaits timbre, and PTT captures a looping phrase on the selected track. Center-held vertical swipes shift octave in Jam and Omnichord. The ARM64 build opened in the simulator with touch and stereo output connected. All 290 workspace tests passed, including pitch and timbre capture between pulses. Native eight-second playback reported zero underruns and missed deadlines. [Play guide](docs/OVERVIEW.md#play-from-the-front-panel) · [Checks](docs/Verification.md#four-track-jam)
+Jam and Omnichord can capture a new loop per track, stop or join it at song phase, recall earlier variations and cycle scenes. Track setup offers assignable Y, a second destination, endpoints, curves, Y-only recording and launch timing. The ARM64 guest recorded a third bass variation while retaining the first two. Restart restored the loop bank and scene chain. All 292 tests passed. Native playback reported zero underruns and deadline misses. Both test guests are stopped. [Controls](docs/OVERVIEW.md#play-from-the-front-panel) · [Verification](docs/Verification.md#performance-loop-workflow)
 
 | Area | Complete |
 | --- | ---: |
@@ -12,6 +12,4 @@ Updated December 18, 2026 at 12:47 AM EST. **16 of 26 MVP milestones complete.**
 | P3 · UI/UX and playability | 1 / 2 |
 | Engineering and release evidence | 2 / 4 |
 
-**Paused at 50% weekly allowance remaining.** Both disposable test guests are stopped. The interactive simulator is running for the maintainer’s playtest. On resumption, review the pitch, timbre and octave controls with the maintainer and deliver any agreed refinements.
-
-**Physical acceptance resumes when the maintainer has a Flipper One.** Run physical acceptance with headphones, external adapters and a Link peer. Recheck the UI inventory after any device-driven fixes. [Device procedure](<Flipper ET.MD#finish-the-physical-acceptance-run>)
+**Handoff.** On resumption, run `scripts/run-desktop` for the first-player bass A/B trial. Watch whether the player finds PTT, distinguishes Stop loop from Pause, and brings A back mid-bar. Record the result before changing the button layout. Physical reach, touch feel, sustained load and latency remain open until a Flipper One is available. [Performance design and open questions](docs/Performance-UX-plan.md#implementation-handoff)

@@ -1444,3 +1444,67 @@ fn removal_and_reentry(resize: bool) {
     }
     panic!("resumed transport never reached a downbeat");
 }
+
+#[test]
+fn two_bar_loop_rejoins_on_beat_three_and_restarts_on_request() {
+    use music::jam::{Axis, Motion};
+    let mut state = music::Performance {
+        running: true,
+        tempo: 240,
+        ..Default::default()
+    };
+    let v = 2;
+    let mut motion = Motion {
+        axis: Axis::DelaySend,
+        length: 32,
+        ..Default::default()
+    };
+    for (pulse, pitch) in [
+        (0, 48),
+        (12, 0),
+        (192, 55),
+        (220, 0),
+        (384, 60),
+        (396, 0),
+        (576, 67),
+        (610, 0),
+    ] {
+        assert!(motion.strokes.record(pulse * 256, pitch));
+    }
+    motion.sample(0, 30);
+    motion.finish();
+    state.jam.slots[v] = 1;
+    state.jam.motion[v] = Some(motion);
+    state.lengths[v] = 32;
+    let mut engine = engine::Engine::new(state.seed);
+    let mut baseline = engine::Engine::new(state.seed);
+    let reference = music::Performance {
+        jam: Default::default(),
+        ..state
+    };
+    let mut notes = Vec::new();
+    for _ in 0..(engine::SAMPLE_RATE * 3) {
+        let at = engine.transport_pulse();
+        if at == 96 || at == 390 {
+            state.jam.stopped |= 1 << v;
+        }
+        if at == 190 || at == 570 {
+            state.jam.stopped &= !(1 << v);
+        }
+        if at == 655 {
+            state.jam.restarts[v] = 1;
+        }
+        engine.frame(&state);
+        baseline.frame(&reference);
+        if let Some(strikes) = engine.frame_strikes() {
+            assert_eq!(strikes[0], baseline.frame_strikes().unwrap()[0]);
+            if let Some(note) = strikes[v] {
+                notes.push((engine.transport_pulse(), note.note));
+            }
+        }
+        if at > 700 {
+            break;
+        }
+    }
+    assert_eq!(notes, [(0, 48), (192, 55), (384, 60), (576, 67), (672, 48)]);
+}

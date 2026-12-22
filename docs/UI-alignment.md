@@ -6,7 +6,7 @@ The inventory below covers the eight-view V1 candidate, ARM64 AppImage `2e2d15ce
 
 ![Baseline views for Blank, Detroit Techno, a version 1 project and a 128-step phrase on desktop and Flipper OS](ui-fixtures/panel-baseline.png)
 
-**Playable build.** Jam and Omnichord are the first two destinations. The original Scale play concept has become an ensemble Jam view with four track tabs, a Euclidean rhythm strip and per-attack pitch and timbre recording. Hold the D-pad center and swipe vertically to shift octave in either instrument. The first soft key swaps between them, and OK switches Omnichord between Bank and Explore. The diagrams below are the design references. [Implemented controls and capture resolution](OVERVIEW.md#play-from-the-front-panel)
+**Playable build.** Jam and Omnichord are the first two destinations. The original Scale play concept has become an ensemble Jam view with four track tabs, a Euclidean rhythm strip and per-track capture of note edges and assignable Y expression. Edit stops or starts the selected loop. View opens the loop bank, track setup and loop scenes. Hold the D-pad center and swipe vertically to shift octave in either instrument. The first soft key swaps between them, and OK switches Omnichord between Bank and Explore. The diagrams below are the design references. [Implemented controls and capture resolution](OVERVIEW.md#play-from-the-front-panel)
 
 ## Performance controls
 

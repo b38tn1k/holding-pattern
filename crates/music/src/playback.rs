@@ -19,6 +19,12 @@ pub struct PlaybackCheckpoint {
     /// Includes instruments waiting for the next bar to re-enter.
     #[serde(default)]
     pub removed_voices: u8,
+    #[serde(default, skip_serializing_if = "crate::modulation::is_zero")]
+    pub stopped_loops: u8,
+    #[serde(default)]
+    pub origins: [[u64; crate::jam::SLOTS + 1]; VOICES],
+    #[serde(default)]
+    pub restart_tokens: [u8; VOICES],
     pub last_subdivision: [u8; VOICES],
 }
 

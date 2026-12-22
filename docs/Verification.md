@@ -2091,3 +2091,18 @@ A held PTT and a left-to-right swipe crossed six strings. Autosave contained MID
 On December 18 the ARM64 AppImage opened on Jam in the persistent Flipper OS 2517 simulator. The panel displayed Kick, Hats, Bass and Strings, the selected degree row, 4/16 density, the Plaits timbre value and the moving transport position. The guest reported the touchpad open in both FlipCTL and Holding Pattern, and both application output channels linked to the forwarded speakers.
 
 The audio-clock regression armed a capture just after the first step of a 3/16 pattern, then moved the finger between the remaining pulses. Only steps 6 and 11 (zero-based) fired. The recorded timbre locks decoded to 20 and 80 at the corresponding pitches. Two four-second renders of the same saved bass phrase at seed 3576 differed by 0.01436 RMS (full scale) when only the captured timbre locks were changed from 20 to 80. A center-held vertical move changed the track octave without enqueueing a note. The workspace passed 290 tests. A native 48 kHz stereo run delivered 384,000 frames with zero missed deadlines, underruns or stream errors. The default ensemble also rendered a sixteen-second WAV with seed 3576. Physical thumb reach and latency remain open.
+
+## Performance loop workflow
+
+On December 21, 2026 the native and ARM64 builds exercised track-local capture, recall and launch. The release package was `out/holding-pattern-aarch64.fap.AppImage`, SHA-256 `be7bc41fe228d6fc266decb43f1a592bc51ac76091e85c365aedd9770d819f49`.
+
+| Check | Observed result |
+| --- | --- |
+| Audio-clock joins | A two-bar bass took pitches 48, 55, 60 and 67 on pulses 0, 192, 384 and 576. Stop and rejoin commands preserved beat three in both bars. An explicit restart played pitch 48 on pulse 672. Every kick strike matched a separate uninterrupted engine. |
+| Expression and compatibility | The guest bass capture swept the filter from 15 to 100 percent. A four-second solo render was byte-identical after native project export and import. Flattening just the Y values changed the PCM. Blank, Detroit Techno, the legacy project and the 128-step fixture each retained identical audio across their own 20-second native import/export check. |
+| AppImage and Flipper OS 2517 | The Minimal guest read the simulated touchpad. An Omnichord strum produced seven recorded edges and populated Bass B. The forwarded stereo RMS measured 0.0257 left and 0.0225 right. Simulated keys stopped and restarted the bass, selected A, saved two loop scenes and configured a repeating chain. Restarting the app and launching B restored the saved notes, edges and Y data. On the final AppImage another PTT performance created Bass C and retained A and B. |
+| Native release | Eight seconds at 48 kHz produced 746 callbacks. The mean callback was 537 µs, maximum 974 µs, with zero overruns, underruns or stream errors. A deterministic 16-second ensemble WAV also rendered. |
+| Workspace | All 292 tests passed. Formatting, strict Clippy and both license audits passed through `scripts/check`. The automated checks cover two-target Y recall, Y-only variations, per-track scene inclusion and the two-bar rejoin above. |
+| Cleanup and human testing | The disposable guests `holding-pattern-smoke-140952` and `hp-ux-accept` were stopped and checked. First-time player usability, one-handed reach and device audio latency await separate playtesting. |
+
+The host-side guest captures, native WAV comparisons and saved test projects are under `out/ux-accept/`. For a responsive first-player session use `scripts/run-desktop` from the repository root.

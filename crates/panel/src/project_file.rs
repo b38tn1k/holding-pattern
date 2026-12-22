@@ -15,6 +15,7 @@ pub(super) fn snapshot(controls: &Controls) -> Project {
         browser.restore_preview(&mut performance);
     }
     Project {
+        loop_banks: controls.pad.banks.clone(),
         pad_tracks: controls.pad.tracks,
         touch_grid_pulses: (controls.pad.grid != 0)
             .then_some(crate::play_pad::GRIDS[controls.pad.grid].0),
@@ -87,6 +88,53 @@ mod tests {
     use crate::storage::{AUTOSAVE, SAVED, read_project, write_project};
     use music::Parameter;
     use std::fs;
+
+    #[test]
+    fn loop_versions_survive_reload_with_independent_pitch_and_y_assignments() {
+        use crate::play_pad::Phrase;
+        use music::jam::Axis;
+        let mut c = Controls::default();
+        c.voice = 2;
+        let mut take = Phrase {
+            voice: 2,
+            ..Default::default()
+        };
+        take.notes[8] = 55;
+        take.motion.axis = Axis::Cutoff;
+        take.motion.secondary = Some(Axis::DelaySend);
+        take.motion.strokes.record(192 * 256, 55);
+        take.motion.strokes.record(210 * 256, 0);
+        take.motion.sample(192, 30);
+        take.motion.finish();
+        c.keep_capture(take);
+        let first = c.pad.banks[2][1];
+        take.motion_only = true;
+        take.motion.axis = Axis::ReverbSend;
+        take.motion.sample(192, 87);
+        c.keep_capture(take);
+        assert_eq!(c.sound.jam.slots[2], 3);
+        c.pad.scene_keep = 1;
+        c.loop_scene_button(12);
+        c.apply_project(
+            crate::storage::decode_project(&serde_json::to_vec(&snapshot(&c)).unwrap()).unwrap(),
+        );
+        assert_eq!(c.pad.banks[2][1], first);
+        let revised = c.pad.banks[2][2].motion.unwrap();
+        assert_eq!(revised.strokes, first.motion.unwrap().strokes);
+        assert_eq!((revised.axis, revised.value(192)), (Axis::ReverbSend, 87));
+        assert!(c.scene_patterns[0].as_ref().unwrap().uses_loop(2, 3));
+        let mut other = c.sound;
+        other.jam.stopped = 5;
+        c.scene_patterns[0]
+            .as_ref()
+            .unwrap()
+            .apply_track(&mut other, 0);
+        c.scene_patterns[0]
+            .as_ref()
+            .unwrap()
+            .apply_track(&mut other, 2);
+        assert_eq!(other.jam.stopped, 1);
+    }
 
     #[test]
     fn arrangement_assignments_round_trip_and_reject_invalid_slots() {
@@ -277,6 +325,7 @@ mod tests {
         controls.sound.tempo = 151;
         controls.sound.channels[3].freeze = true;
         let mut project = Project {
+            loop_banks: Default::default(),
             pad_tracks: Default::default(),
             touch_grid_pulses: None,
             version: music::project::PROJECT_VERSION,

@@ -156,11 +156,16 @@ export component Panel inherits Window {
     in property <int> pad-y;
     in property <bool> play-surface;
     in property <bool> play-chord;
+    in property <bool> loop-page;
+    in property <bool> scene-page;
+    in property <string> scene-cycle;
+    in property <string> loop-action;
+    in property <[string]> loop-rows;
     in property <[string]> jam-tracks;
     in property <int> jam-selected;
     in property <int> jam-step;
     in property <[bool]> jam-hits;
-    property <bool> jam-page: root.play-surface && !root.play-settings && !root.play-chord;
+    property <bool> jam-page: root.play-surface && !root.loop-page && !root.play-settings && !root.play-chord;
     in property <bool> play-settings;
     in property <string> play-title;
     in property <string> play-info;
@@ -169,7 +174,7 @@ export component Panel inherits Window {
     in property <int> play-slot:-1;
     callback lift-pad();
     callback move-pad(int, int);
-    private property <bool> physical-pad-active: keys.has-focus && ((root.play-surface && !root.play-settings) || root.xy-pad || (root.morphing && root.touch-morph));
+    private property <bool> physical-pad-active: keys.has-focus && ((root.play-surface && !root.loop-page && !root.play-settings) || root.xy-pad || (root.morphing && root.touch-morph));
     callback physical-pad-changed(bool);
     changed physical-pad-active => { root.physical-pad-changed(root.physical-pad-active); }
     callback dispatch-button(int, bool);
@@ -400,9 +405,9 @@ export component Panel inherits Window {
     if root.play-surface : Rectangle {
         background: #141414;
         TouchArea {}
-        Text { x: 7px; y: 4px; width: 145px; text: root.play-chord ? "Omnichord ▾" : "Jam ▾";color:white;font-weight:700;font-size:15px;}
+        Text { x: 7px; y: 4px; width: 145px; text: root.scene-page ? "Loop scenes" : root.loop-page ? "Loops ▾" : root.play-settings ? "Track setup" : root.play-chord ? "Omnichord ▾" : "Jam ▾";color:white;font-weight:700;font-size:15px;}
         Text { x: 151px; y: 7px; width: 98px;horizontal-alignment:right;text:root.no-audio?"No audio":root.play-track;color:#ccc;font-size:11px;overflow:elide;}
-        TouchArea { x:0px;y:0px;width:148px;height:26px;clicked=>{root.button(6);} }
+        TouchArea { x:0px;y:0px;width:148px;height:26px;clicked=>{root.open-views();} }
         Rectangle { x:7px;y:28px;width:242px;height:1px;background:#888; }
         if root.jam-page : Rectangle {
             x:7px; y:30px; width:242px; height:19px;
@@ -418,8 +423,8 @@ export component Panel inherits Window {
                 border-width:i==root.jam-step ? 2px : 0px; border-color:white;
             }
         }
-        Text { x:8px;y:root.jam-page?51px:32px;width:240px;font-size:12px;color:white;text:root.play-info;horizontal-alignment:center;}
-        Rectangle { x:7px;y:root.jam-page?71px:55px;width:242px;height:root.jam-page?31px:55px;background:#303030;
+        if !root.loop-page : Text { x:8px;y:root.jam-page?51px:32px;width:240px;font-size:12px;color:white;text:root.play-info;horizontal-alignment:center;}
+        if !root.loop-page : Rectangle { x:7px;y:root.jam-page?71px:55px;width:242px;height:root.jam-page?31px:55px;background:#303030;
             if !root.play-settings : Rectangle {
                 y:root.jam-page?0px:22px;height:root.jam-page?31px:32px;
                 for note[i] in root.play-notes : Rectangle {
@@ -431,12 +436,20 @@ export component Panel inherits Window {
             if !root.jam-page : Text {x:0px;y:0px;width:parent.width;height:root.play-settings?parent.height:21px;horizontal-alignment:center;vertical-alignment:center;text:root.play-settings?"↑↓ select    ←→ change":root.play-title;font-size:14px;font-weight:700;color:white;}
             if !root.play-settings : PadSurface { position(x,y)=>{root.move-pad(x,y);} lift=>{root.lift-pad();} }
         }
-        SmallButton { x:7px;y:118px;width:45px;height:20px;label:root.play-chord?"Jam":"Omni";pressed=>{root.button(5);} }
-        SmallButton { x:55px;y:118px;width:45px;height:20px;label:"Views";pressed=>{root.button(6);} }
-        if !root.play-settings : SmallButton { x:103px;y:118px;width:45px;height:20px;label:"PTT: Rec";held(down)=>{root.button-input(12,down,true);} }
-        SmallButton { x:151px;y:118px;width:45px;height:20px;label:root.play-settings?"Done":"Edit";pressed=>{root.button(8);} }
+        if root.loop-page : Rectangle {
+            x:7px; y:30px; width:242px; height:82px;
+            for row[i] in root.loop-rows : Rectangle {
+                y:i*20px; height:19px; background:i==root.jam-selected ? #ddd : #303030;
+                Text { x:4px; text:row; font-size:12px; vertical-alignment:center; color:i==root.jam-selected ? #111 : white; }
+            }
+        }
+        SmallButton { x:7px;y:118px;width:45px;height:20px;label:root.loop-page||root.play-settings?"Back":root.play-chord?"Jam":"Omni";pressed=>{root.button(root.play-settings?4:5);} }
+        SmallButton { x:55px;y:118px;width:45px;height:20px;label:root.scene-page?"Save":root.loop-page?"Scenes":root.play-settings?"Done":"Loops";pressed=>{root.button(root.scene-page?12:6);} }
+        if root.loop-page : SmallButton {x:103px;y:118px;width:45px;height:20px;label:"Launch";pressed=>{root.button(11);} }
+        if !root.loop-page && !root.play-settings : SmallButton { x:103px;y:118px;width:45px;height:20px;label:"PTT: Rec";held(down)=>{root.button-input(12,down,true);} }
+        SmallButton { x:151px;y:118px;width:45px;height:20px;label:root.play-settings?"Done":root.scene-page?root.scene-cycle:root.loop-page?"Setup":root.loop-action;pressed=>{root.button(8);} }
         SmallButton { x:199px;y:118px;width:50px;height:20px;label:root.playing?"Pause":"Run";pressed=>{root.button(9);} }
-        if root.play-chord && !root.play-settings : TouchArea {x:7px;y:29px;width:242px;height:24px;clicked=>{root.button(11);} }
+        if root.play-chord && !root.loop-page && !root.play-settings : TouchArea {x:7px;y:29px;width:242px;height:24px;clicked=>{root.button(11);} }
     }
     if root.view-cursor >= 0 : Rectangle {
         x: 0px; y: 27px; width: 256px; height: 117px; background: #141414;

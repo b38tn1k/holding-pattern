@@ -83,6 +83,25 @@ fn display_sequence(panel: &Panel, controls: &Controls) {
 fn display(panel: &Panel, controls: &Controls) {
     panel.set_play_surface(controls.view.playable() && controls.view_cursor.is_none());
     panel.set_play_settings(controls.pad.settings);
+    panel.set_scene_page(controls.pad.scenes);
+    panel.set_scene_cycle(
+        if controls.chain_id() != 0 {
+            "End cycle"
+        } else {
+            "Cycle"
+        }
+        .into(),
+    );
+    panel.set_loop_page(controls.pad.loops && !controls.pad.settings);
+    panel.set_loop_action(
+        if controls.sound.jam.stopped & (1 << controls.voice) != 0 {
+            "Start loop"
+        } else {
+            "Stop loop"
+        }
+        .into(),
+    );
+    panel.set_loop_rows(Rc::new(slint::VecModel::from(controls.loop_rows())).into());
     panel.set_play_chord(controls.view == crate::controls::View::Omnichord);
     if controls.view.playable() {
         let first = controls.voice / 4 * 4;
@@ -91,7 +110,11 @@ fn display(panel: &Panel, controls: &Controls) {
             .map(|s| s.as_str().into())
             .collect::<Vec<slint::SharedString>>();
         panel.set_jam_tracks(Rc::new(slint::VecModel::from(tracks)).into());
-        panel.set_jam_selected((controls.voice % 4) as i32);
+        panel.set_jam_selected(if controls.pad.scenes {
+            controls.scene_slot as i32
+        } else {
+            (controls.voice % 4) as i32
+        });
         let hits = controls.pad.tracks[controls.voice].hits[0];
         panel.set_jam_hits(
             Rc::new(slint::VecModel::from(
@@ -115,7 +138,7 @@ fn display(panel: &Panel, controls: &Controls) {
         panel.set_play_slot(controls.pad.contact.map_or(-1, |s| s as i32));
     }
     panel.set_play_info(controls.play_info().into());
-    panel.set_play_track(controls.channel_names[controls.voice].clone().into());
+    panel.set_play_track(controls.loop_status().into());
     let sound = &controls.sound;
     let channel = sound.channels[controls.voice];
     panel.set_state_label(
@@ -540,26 +563,46 @@ pub fn run(duration: Option<u32>, seed: u64, sound: music::Performance) -> Resul
                     {
                         let mut c = controls.borrow_mut();
                         if c.view.playable() {
+                            let slots = params
+                                .sounding_slots
+                                .load(std::sync::atomic::Ordering::Relaxed)
+                                .to_le_bytes();
+                            let stopped = params
+                                .stopped_loops
+                                .load(std::sync::atomic::Ordering::Relaxed);
+                            if slots != c.pad.sounding || stopped != c.pad.stopped {
+                                c.pad.sounding = slots;
+                                c.pad.stopped = stopped;
+                                display(&panel, &c);
+                            }
                             panel.set_jam_step(i32::from(
                                 params.jam_step.load(std::sync::atomic::Ordering::Relaxed),
                             ));
                         }
+                        if params
+                            .pad
+                            .empty
+                            .swap(false, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            c.pad.capturing = false;
+                            c.pad.armed = false;
+                            c.pad.notice = Some("Empty take · loop kept");
+                            display(&panel, &c);
+                        }
+                        if params
+                            .pad
+                            .overflow
+                            .swap(false, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            c.pad.notice = Some("Take full · previous loop kept");
+                            c.pad.capturing = false;
+                            c.pad.armed = false;
+                            display(&panel, &c);
+                        }
                         while let Ok(phrase) = params.pad.phrases.pop() {
-                            let voice = phrase.voice;
-                            let before = music::pattern::InstrumentPhrase::capture(&c.sound, voice);
-                            let original = c.sound.channels[voice];
-                            let _: std::result::Result<(), ()> =
-                                c.edit_written_step(phrase.voice, |s| {
-                                    phrase.apply(s);
-                                    Ok(())
-                                });
-                            c.pad.last_capture = Some(Box::new(crate::play_pad::CaptureUndo {
-                                voice,
-                                before,
-                                after: music::pattern::InstrumentPhrase::capture(&c.sound, voice),
-                                transpose: original.transpose,
-                                pitch_mode: original.pitch_mode,
-                            }));
+                            c.pad.capturing = false;
+                            c.pad.armed = false;
+                            c.keep_capture(phrase);
                             clients::publish_edit(&mut c, &params);
                             display(&panel, &c);
                         }
@@ -885,7 +928,23 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
     panel.on_button_input(move |code, down, pointer| {
         let mut c = edge_controls.borrow_mut();
         if c.view.playable() && c.view_cursor.is_none() {
-            if code == 11 && !pointer && !c.pad.settings {
+            if code == 12 {
+                if c.pad.ptt_held == down {
+                    return true;
+                }
+                c.pad.ptt_held = down;
+            }
+            if code == 12 && c.pad.scenes {
+                if down {
+                    c.loop_scene_button(12);
+                    clients::publish_edit(&mut c, &inputs);
+                    if let Some(panel) = edge_panel.upgrade() {
+                        display(&panel, &c);
+                    }
+                }
+                return true;
+            }
+            if code == 11 && !pointer && !c.pad.settings && !c.pad.loops {
                 if down && !c.pad.center {
                     c.pad.center = true;
                     c.pad.octave_anchor = None;
@@ -907,10 +966,30 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
                 }
                 return true;
             }
-            if code == 12 && !c.pad.settings && c.pad.capturing != down {
+            if code == 12 && !c.pad.settings && !c.pad.loops && c.pad.capturing != down {
+                if down && c.pad.banks[c.voice].len() >= music::jam::SLOTS {
+                    c.pad.notice = Some("Loop bank full · capture unchanged");
+                    if let Some(panel) = edge_panel.upgrade() {
+                        display(&panel, &c);
+                    }
+                    return false;
+                }
+                c.pad.notice = None;
+                c.pad.armed = down && !c.sound.running;
                 c.pad.capturing = down;
                 inputs.pad.send(if down {
-                    crate::play_pad::Command::Capture(c.voice, c.view == crate::controls::View::Jam)
+                    crate::play_pad::Command::Capture(
+                        c.voice,
+                        c.pad.tracks[c.voice].axis,
+                        c.pad.tracks[c.voice].secondary,
+                        if c.pad.motion_only {
+                            c.sound.lengths[c.voice]
+                        } else {
+                            (c.sound.meter.steps_per_bar() * u64::from(c.pad.tracks[c.voice].bars))
+                                .clamp(1, 128) as u8
+                        },
+                        c.pad.motion_only,
+                    )
                 } else {
                     crate::play_pad::Command::Finish
                 });
@@ -932,7 +1011,9 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
         inputs.pad.cancel();
         let mut c = focus.borrow_mut();
         c.pad.capturing = false;
+        c.pad.armed = false;
         c.pad.center = false;
+        c.pad.ptt_held = false;
         c.pad.suppress_touch = false;
         c.pad.contact = None;
     });
@@ -958,6 +1039,9 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
         c.pad.contact = None;
         c.pad.capturing = false;
         c.pad.settings = false;
+        c.pad.armed = false;
+        c.pad.loops = false;
+        c.pad.scenes = false;
         c.open_views();
         if let Some(panel) = nav_panel.upgrade() {
             display(&panel, &c);
@@ -992,7 +1076,11 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
     let pad_panel = panel.as_weak();
     panel.on_move_pad(move |x, y| {
         let mut controls = pad_controls.borrow_mut();
-        if controls.view.playable() && controls.view_cursor.is_none() && !controls.pad.settings {
+        if controls.view.playable()
+            && controls.view_cursor.is_none()
+            && !controls.pad.settings
+            && !controls.pad.loops
+        {
             controls.play_touch(x, y, &pad_parameters);
             clients::publish_edit(&mut controls, &pad_parameters);
             if let Some(panel) = pad_panel.upgrade() {
@@ -1051,7 +1139,7 @@ fn attach_panel(session: &clients::Session) -> Result<Option<clients::Poll>> {
             return;
         }
         if controls.view.playable() {
-            if code != 12 {
+            if code != 12 || controls.pad.scenes {
                 controls.play_button(code, &parameters);
             }
             clients::publish_edit(&mut controls, &parameters);

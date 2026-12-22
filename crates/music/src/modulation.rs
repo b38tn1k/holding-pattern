@@ -375,6 +375,8 @@ impl Default for DelayLoop {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Performance {
+    #[serde(default, skip_serializing_if = "crate::jam::Playback::empty")]
+    pub jam: crate::jam::Playback,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routed_blend: Option<crate::scene::RoutedBlend>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -434,7 +436,7 @@ pub struct Performance {
     pub generator_mask: u8,
     #[serde(default)]
     pub removed_voices: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_expression")]
     pub expression: [crate::pattern::StepExpression; VOICES],
     #[serde(default = "default_lengths")]
     pub lengths: [u8; VOICES],
@@ -552,6 +554,7 @@ const fn straight_swing() -> u8 {
 impl Default for Performance {
     fn default() -> Self {
         Self {
+            jam: Default::default(),
             routed_blend: None,
             scene_position: 0,
             clock_route: Default::default(),
@@ -1174,4 +1177,16 @@ impl ControlRate {
     pub fn hz(self) -> u32 {
         [250, 500, 1000, 2000][self as usize]
     }
+}
+
+// Deserialize the large lanes on the heap. A derived eight-element array visitor
+// keeps all the 128-step lanes on the stack while reading nested projects.
+fn read_expression<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<[crate::pattern::StepExpression; VOICES], D::Error> {
+    use serde::Deserialize;
+    let lanes = Vec::<crate::pattern::StepExpression>::deserialize(d)?;
+    lanes
+        .try_into()
+        .map_err(|v: Vec<_>| serde::de::Error::invalid_length(v.len(), &"eight expression lanes"))
 }

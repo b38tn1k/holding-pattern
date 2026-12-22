@@ -509,8 +509,8 @@ pub struct Controls {
     target_cycle: Option<u64>,
     capture_span: CaptureSpan,
     pub(crate) scene_slot: usize,
-    last_recalled_slot: Option<usize>,
-    queued_slot: Option<usize>,
+    pub(crate) last_recalled_slot: Option<usize>,
+    pub(crate) queued_slot: Option<usize>,
     recall_phrases: Option<std::sync::Arc<music::scene_patterns::ScenePatterns>>,
     phrase_request: Option<crate::audio::PhraseRequest>,
     fade_percent: Option<(u64, u8)>,
@@ -584,7 +584,18 @@ impl Default for Controls {
             row: 0,
             view: View::All,
             view_cursor: None,
-            pad: Default::default(),
+            pad: crate::play_pad::Surface {
+                tracks: std::array::from_fn(|v| music::chord_pad::Track {
+                    axis: match v {
+                        0 => music::jam::Axis::Decay,
+                        2 => music::jam::Axis::Cutoff,
+                        3 => music::jam::Axis::DelaySend,
+                        _ => music::jam::Axis::Timbre,
+                    },
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
             recent_cycles: std::array::from_fn(|_| std::collections::VecDeque::with_capacity(4)),
             waiting_for_cycle: false,
             current_cycle: 0,
@@ -785,6 +796,7 @@ impl Controls {
             .playback
             .map(|saved| (project.performance.restart, saved));
         self.pad = Default::default();
+        self.pad.banks = project.loop_banks;
         self.pad.tracks = project.pad_tracks;
         self.pad.grid = crate::play_pad::GRIDS
             .iter()
@@ -1046,7 +1058,14 @@ impl Controls {
         edit: impl FnOnce(&mut Performance) -> Result<(), E>,
     ) -> Result<(), E> {
         let before = InstrumentState::capture(&self.sound, voice);
+        let original_motion = self.sound.jam.motion[voice];
         edit(&mut self.sound)?;
+        if original_motion == self.sound.jam.motion[voice]
+            && before != InstrumentState::capture(&self.sound, voice)
+            && let Some(m) = &mut self.sound.jam.motion[voice]
+        {
+            m.strokes = Default::default();
+        }
         self.clamp_phrase_cursor(voice);
         self.history.record_for(voice, before, &self.sound);
         Ok(())
@@ -1060,6 +1079,8 @@ impl Controls {
         }
         let _: Result<(), ()> = self.edit_written_step(voice, |s| {
             capture.before.apply(s, voice);
+            s.jam.motion[voice] = capture.previous_motion;
+            s.jam.slots[voice] = capture.previous_slot;
             let channel = &mut s.channels[voice];
             if channel.transpose == 0 {
                 channel.transpose = capture.transpose;
@@ -1664,7 +1685,12 @@ impl Controls {
         self.recall_slot_at(slot, voice, self.scene_timing);
     }
 
-    fn recall_slot_at(&mut self, slot: usize, voice: usize, timing: music::scene::RecallTime) {
+    pub(crate) fn recall_slot_at(
+        &mut self,
+        slot: usize,
+        voice: usize,
+        timing: music::scene::RecallTime,
+    ) {
         if let Some(mut scene) = self.mixer_scenes[slot] {
             self.recall_phrases = self.scene_patterns[slot].clone();
             if let Some(phrases) = &mut self.recall_phrases {

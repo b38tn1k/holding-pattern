@@ -12,6 +12,8 @@ pub struct ScenePatterns([WrittenTrack; VOICES]);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct WrittenTrack {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loop_action: Option<LoopAction>,
     notes: Option<Pattern>,
     #[serde(default)]
     expression: StepExpression,
@@ -23,7 +25,48 @@ struct WrittenTrack {
     generator: Option<crate::scene::Generator>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum LoopAction {
+    Keep,
+    Play {
+        slot: u8,
+        stopped: bool,
+        version: Box<crate::jam::Version>,
+    },
+}
 impl ScenePatterns {
+    pub fn performance_scene(state: &Performance, keep: u8) -> Self {
+        let mut result = Self::capture(state);
+        for (v, t) in result.0.iter_mut().enumerate() {
+            t.loop_action = Some(if keep & (1 << v) != 0 {
+                LoopAction::Keep
+            } else {
+                LoopAction::Play {
+                    slot: state.jam.slots[v],
+                    stopped: state.jam.stopped & (1 << v) != 0,
+                    version: Box::new(crate::jam::Version::capture(state, v)),
+                }
+            });
+        }
+        result
+    }
+    pub fn uses_loop(&self, v: usize, id: u8) -> bool {
+        matches!(&self.0[v].loop_action,Some(LoopAction::Play{slot,..}) if *slot==id)
+    }
+    pub fn is_loop_scene(&self) -> bool {
+        self.0[0].loop_action.is_some()
+    }
+    pub fn valid_loop_refs(&self, banks: &crate::jam::Banks) -> bool {
+        self.0
+            .iter()
+            .enumerate()
+            .all(|(v, t)| match &t.loop_action {
+                Some(LoopAction::Play { slot, version, .. }) => {
+                    usize::from(*slot) <= banks[v].len() && version.valid()
+                }
+                _ => true,
+            })
+    }
     pub fn capture(state: &Performance) -> Self {
         Self(std::array::from_fn(|i| WrittenTrack {
             notes: state.patterns[i],
@@ -31,6 +74,7 @@ impl ScenePatterns {
             length: state.lengths[i],
             rate: state.channels[i].rate,
             phase_offset: state.offsets[i],
+            loop_action: None,
             generator: None,
             use_generator: state.generator_mask & (1 << i) != 0,
         }))
@@ -60,9 +104,25 @@ impl ScenePatterns {
 
     pub fn apply_track(&self, state: &mut Performance, voice: usize) {
         let t = &self.0[voice];
+        if let Some(action) = &t.loop_action {
+            if let LoopAction::Play {
+                slot,
+                stopped,
+                version,
+            } = action
+            {
+                version.apply(state, voice);
+                state.jam.slots[voice] = *slot;
+                let bit = 1 << voice;
+                state.jam.stopped = (state.jam.stopped & !bit) | (u8::from(*stopped) << voice);
+            }
+            return;
+        }
         if let Some(generator) = t.generator {
             generator.apply(&mut state.channels[voice]);
         }
+        state.jam.motion[voice] = None;
+        state.jam.slots[voice] = 0;
         state.patterns[voice] = t.notes;
         state.expression[voice] = t.expression;
         state.lengths[voice] = t.length;
@@ -145,7 +205,8 @@ impl ScenePatterns {
         for voice in 0..VOICES {
             let bit = 1 << voice;
             if pending & bit != 0
-                && (!state.running
+                && (self.0[voice].loop_action.is_some()
+                    || !state.running
                     || voice >= state.active_channels()
                     || crate::arrangement::track_step(state, voice, pulse)
                         .is_some_and(|(step, len)| step.is_multiple_of(u64::from(len))))

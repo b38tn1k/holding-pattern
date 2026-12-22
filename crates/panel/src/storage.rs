@@ -337,20 +337,28 @@ fn migrate_four_channels(document: &mut serde_json::Value) -> io::Result<()> {
 }
 
 pub fn restore_project(dir: &Path) -> io::Result<(Project, &'static str)> {
-    match read_project(&dir.join(AUTOSAVE)) {
-        Ok(project) => Ok((project, "Recovered autosave")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            Ok((read_project(&dir.join(SAVED))?, "Loaded project"))
+    let failed = match read_project(&dir.join(AUTOSAVE)) {
+        Ok(project) => return Ok((project, "Recovered autosave")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            eprintln!("Reading autosave: {error}");
+            Some(error)
         }
-        Err(e) => {
-            eprintln!("Reading autosave: {e}");
-            match read_project(&dir.join(SAVED)) {
-                Ok(project) => Ok((project, "Autosave failed · loaded save")),
-                Err(saved) if saved.kind() == io::ErrorKind::NotFound => Err(e),
-                Err(saved) => Err(saved),
+    };
+    let status = if failed.is_some() {
+        "Autosave failed · loaded save"
+    } else {
+        "Loaded project"
+    };
+    read_project(&dir.join(SAVED))
+        .map(|p| (p, status))
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                failed.unwrap_or(e)
+            } else {
+                e
             }
-        }
-    }
+        })
 }
 
 pub fn write_project(path: &Path, project: &Project) -> io::Result<()> {

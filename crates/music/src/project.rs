@@ -7,6 +7,8 @@ pub const PROJECT_VERSION: u32 = 7;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "crate::jam::empty_banks")]
+    pub loop_banks: crate::jam::Banks,
     #[serde(default, skip_serializing_if = "crate::chord_pad::default_tracks")]
     pub pad_tracks: [crate::chord_pad::Track; crate::VOICES],
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,13 +152,44 @@ impl Project {
             return Err(invalid("Unsupported touch quantise division"));
         }
         if self.pad_tracks.iter().any(|t| {
-            !(-2..=3).contains(&t.octave)
+            t.low > 100
+                || t.high > 100
+                || !matches!(t.bars, 1 | 2 | 4 | 8)
+                || !(-2..=3).contains(&t.octave)
                 || t.chord.is_some_and(|c| c.root >= 12)
                 || t.hits.iter().any(|h| *h > 16)
         }) {
             return Err(invalid("Invalid performance pad track"));
         }
         let s = &self.performance;
+        if self
+            .scene_patterns
+            .iter()
+            .flatten()
+            .any(|sc| !sc.valid_loop_refs(&self.loop_banks))
+        {
+            return Err(invalid("Invalid loop scene references"));
+        }
+        for (v, bank) in self.loop_banks.iter().enumerate() {
+            if bank.len() > crate::jam::SLOTS
+                || s.jam.slots[v] as usize > bank.len()
+                || s.jam.motion[v].is_some_and(|m| !m.valid())
+            {
+                return Err(invalid("Invalid loop bank"));
+            }
+            for entry in bank {
+                let mut song = *s;
+                entry.apply(&mut song, v);
+                if !(1..=128).contains(&entry.phrase.length)
+                    || entry.phrase.phase_offset >= 128
+                    || entry.phrase.rotation > 31
+                    || entry.motion.is_some_and(|m| !m.valid())
+                {
+                    return Err(invalid("Invalid loop version"));
+                }
+                validate_channel(&song, v)?;
+            }
+        }
         if s.routed_blend.is_some_and(|blend| !blend.valid()) {
             return Err(invalid("Invalid routed scene endpoints"));
         }

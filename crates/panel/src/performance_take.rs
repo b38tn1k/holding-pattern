@@ -85,6 +85,9 @@ pub enum Command {
     Scene {
         mix: Box<music::scene::MixerScene>,
     },
+    LiveExpression {
+        instrument: Option<u8>,
+    },
     JamTrack {
         instrument: Option<u8>,
     },
@@ -205,6 +208,8 @@ fn render_into(reader: &mut impl BufRead, file: &mut File) -> Result {
                 inputs,
             } => {
                 project.performance = *performance;
+                // Takes contain complete audible states, even for clips recorded after the header.
+                project.performance.jam.slots = [0; music::VOICES];
                 project.validate()?;
                 state = *performance;
                 inputs.checked()?.apply(&mut state);
@@ -222,6 +227,12 @@ fn render_into(reader: &mut impl BufRead, file: &mut File) -> Result {
                 project.validate()?;
                 mix.recall(&mut state);
                 sample_import::prepare(&bank, &state)?;
+            }
+            Command::LiveExpression { instrument } => {
+                if instrument.is_some_and(|v| !(1..=music::VOICES as u8).contains(&v)) {
+                    return Err("Invalid expression instrument".into());
+                }
+                engine.set_live_expression(instrument.map(|v| usize::from(v - 1)));
             }
             Command::JamTrack { instrument } => {
                 if instrument.is_some_and(|v| !(1..=music::VOICES as u8).contains(&v)) {

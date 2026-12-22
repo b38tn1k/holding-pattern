@@ -441,6 +441,7 @@ impl InstrumentPhrase {
         }
     }
     pub fn apply(self, s: &mut crate::Performance, voice: usize) {
+        s.jam.motion[voice] = None;
         s.generator_mask =
             (s.generator_mask & !(1 << voice)) | (u8::from(self.use_generator) << voice);
         s.patterns[voice] = self.notes;

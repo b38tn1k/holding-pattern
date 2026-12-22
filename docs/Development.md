@@ -108,7 +108,7 @@ With PipeWire or PulseAudio running on the Ubuntu host, install `pulseaudio-util
 scripts/flipper-emu smoke-audio out/holding-pattern-aarch64.fap.AppImage 2517
 ```
 
-This boots a disposable Minimal guest, installs Holding Pattern and connects the guest sound server after FlipCTL starts. A private host sink receives the stream. The test captures five seconds of playback, pauses with the first soft key, waits for effects to decay, records three seconds and resumes for another five. Inspect `out/guest-audio/levels.json` for per-side RMS and peak values. Play `out/guest-audio/playing.wav` to hear the capture.
+This boots a disposable Minimal guest, installs Holding Pattern and connects the guest sound server after FlipCTL starts. A private host sink receives the stream. The test captures five seconds of playback, pauses with the Run key, waits for effects to decay, records three seconds and resumes for another five. Inspect `out/guest-audio/levels.json` for per-side RMS and peak values. Play `out/guest-audio/playing.wav` to hear the capture.
 
 ### Interactive simulator
 

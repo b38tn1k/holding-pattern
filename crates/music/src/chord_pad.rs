@@ -13,6 +13,24 @@ pub struct Track {
     pub hits: [u8; 2],
     #[serde(default)]
     pub octave: i8,
+    #[serde(default)]
+    pub axis: crate::jam::Axis,
+    #[serde(default = "one_bar")]
+    pub bars: u8,
+    #[serde(default)]
+    pub secondary: Option<crate::jam::Axis>,
+    #[serde(default)]
+    pub curve: crate::modulation::Curve,
+    #[serde(default)]
+    pub low: u8,
+    #[serde(default = "full")]
+    pub high: u8,
+}
+fn full() -> u8 {
+    100
+}
+fn one_bar() -> u8 {
+    1
 }
 impl Default for Track {
     fn default() -> Self {
@@ -20,7 +38,19 @@ impl Default for Track {
             chord: None,
             hits: [4, 0],
             octave: 0,
+            axis: Default::default(),
+            bars: 1,
+            secondary: None,
+            curve: Default::default(),
+            low: 0,
+            high: 100,
         }
+    }
+}
+impl Track {
+    pub fn map_y(self, y: i32) -> u8 {
+        let weight = self.curve.shape(f64::from(y.clamp(0, 100)) / 100.);
+        (f64::from(self.low) + (f64::from(self.high) - f64::from(self.low)) * weight).round() as u8
     }
 }
 pub fn default_tracks(tracks: &[Track; crate::VOICES]) -> bool {

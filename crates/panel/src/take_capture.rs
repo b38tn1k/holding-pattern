@@ -26,6 +26,7 @@ enum Mark {
     Note(Note),
     Pad(usize, u8, u8),
     JamTrack(Option<usize>),
+    LiveExpression(Option<usize>),
     Release,
 }
 
@@ -56,6 +57,7 @@ impl Default for Capture {
 #[derive(Default)]
 pub struct Producer {
     jam_track: Option<usize>,
+    live_expression: Option<usize>,
     last: Option<Performance>,
     timing: Option<Timing>,
 }
@@ -118,6 +120,12 @@ impl Capture {
                 ok = ok && mark(Mark::JamTrack(engine.jam_track()));
             }
             producer.jam_track = engine.jam_track();
+            if (start && engine.live_expression().is_some())
+                || producer.live_expression != engine.live_expression()
+            {
+                ok = ok && mark(Mark::LiveExpression(engine.live_expression()));
+            }
+            producer.live_expression = engine.live_expression();
             if ok && edits.release {
                 ok = mark(Mark::Release);
             }
@@ -179,6 +187,14 @@ impl Take {
                                     .take()
                                     .ok_or_else(|| io::Error::other("Duplicate take header"))?;
                                 project.performance = state;
+                                // Header creation runs on the writer thread. A just-published capture
+                                // can already be audible before the UI's bank snapshot reaches us.
+                                for (v, bank) in project.loop_banks.iter_mut().enumerate() {
+                                    let slot = usize::from(state.jam.slots[v]);
+                                    if slot > bank.len() {
+                                        bank.resize(slot, music::jam::Version::capture(&state, v));
+                                    }
+                                }
                                 project.playback =
                                     Some(shared.checkpoints.pop().map_err(io::Error::other)?);
                                 project.active_morph = None;
@@ -224,6 +240,9 @@ impl Take {
                                 ),
                             },
                             Mark::Clock(timing) => Command::Clock { timing },
+                            Mark::LiveExpression(v) => Command::LiveExpression {
+                                instrument: v.map(|v| v as u8 + 1),
+                            },
                             Mark::JamTrack(track) => Command::JamTrack {
                                 instrument: track.map(|v| v as u8 + 1),
                             },

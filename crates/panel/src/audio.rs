@@ -193,6 +193,17 @@ pub struct Parameters {
     pub route_offsets: [[AtomicI16; 2]; VOICES],
     pub display_steps: [AtomicU8; VOICES],
     pub jam_step: AtomicU8,
+    pub sounding_slots: AtomicU64,
+    pub stopped_loops: AtomicU8,
+    jam_requested: AtomicU8,
+    jam_slots: AtomicU64,
+    jam_axes: AtomicU64,
+    jam_grids: AtomicU64,
+    jam_restarts: AtomicU64,
+    jam_lengths: AtomicU64,
+    jam_counts: AtomicU64,
+    jam_strokes: [[AtomicU64; 64]; VOICES],
+    jam_motion: [[AtomicU64; 12]; VOICES],
     pub bar_beat: AtomicU64,
     pub gesture_tick: AtomicU64,
     pub free_gesture_tick: AtomicU64,
@@ -287,6 +298,17 @@ impl Parameters {
             route_offsets: array::from_fn(|_| array::from_fn(|_| i16::MIN.into())),
             display_steps: array::from_fn(|_| u8::MAX.into()),
             jam_step: 0.into(),
+            sounding_slots: 0.into(),
+            stopped_loops: 0.into(),
+            jam_requested: 0.into(),
+            jam_slots: 0.into(),
+            jam_axes: 0.into(),
+            jam_grids: 0.into(),
+            jam_restarts: 0.into(),
+            jam_lengths: 0.into(),
+            jam_counts: 0.into(),
+            jam_strokes: array::from_fn(|_| array::from_fn(|_| 0.into())),
+            jam_motion: array::from_fn(|_| array::from_fn(|_| 0.into())),
             bar_beat: AtomicU64::new(0),
             gesture_tick: 0.into(),
             free_gesture_tick: 0.into(),
@@ -407,6 +429,46 @@ impl Parameters {
             .err()
             .map(|e| e.to_string());
         self.revision.fetch_add(1, SeqCst);
+        self.jam_requested.store(state.jam.stopped, SeqCst);
+        self.jam_slots
+            .store(u64::from_le_bytes(state.jam.slots), SeqCst);
+        self.jam_grids
+            .store(u64::from_le_bytes(state.jam.grids.map(|g| g as u8)), SeqCst);
+        self.jam_restarts
+            .store(u64::from_le_bytes(state.jam.restarts), SeqCst);
+        self.jam_axes.store(
+            u64::from_le_bytes(state.jam.motion.map(|m| {
+                m.map_or(0, |m| {
+                    (m.axis as u8 + 1) | (m.secondary.map_or(0, |s| s as u8 + 1) << 4)
+                })
+            })),
+            SeqCst,
+        );
+        self.jam_lengths.store(
+            u64::from_le_bytes(state.jam.motion.map(|m| m.map_or(0, |m| m.length))),
+            SeqCst,
+        );
+        self.jam_counts.store(
+            u64::from_le_bytes(state.jam.motion.map(|m| m.map_or(0, |m| m.strokes.count))),
+            SeqCst,
+        );
+        for (words, m) in self.jam_strokes.iter().zip(&state.jam.motion) {
+            if let Some(m) = m {
+                for (w, pair) in words.iter().zip(m.strokes.edges().chunks(2)) {
+                    w.store(
+                        u64::from(pair[0]) | (u64::from(*pair.get(1).unwrap_or(&0)) << 32),
+                        SeqCst,
+                    );
+                }
+            }
+        }
+        for (words, motion) in self.jam_motion.iter().zip(&state.jam.motion) {
+            if let Some(m) = motion {
+                for (word, bytes) in words.iter().zip(m.points.as_flattened().chunks_exact(8)) {
+                    word.store(u64::from_le_bytes(bytes.try_into().unwrap()), SeqCst);
+                }
+            }
+        }
         self.scene_position.store(state.scene_position, SeqCst);
         self.blend_slot
             .store(state.routed_blend.map_or(0, |b| b.slot), SeqCst);
@@ -733,6 +795,7 @@ impl Parameters {
         state: &mut Performance,
         pending: &mut Option<QueuedScene>,
         cursor: &mut SceneCursor,
+        launches: &mut crate::play_pad::Launches,
     ) {
         state.held_buttons = self.held_buttons();
         state.cv_millivolts = array::from_fn(|i| self.cv_mv[i].load(SeqCst));
@@ -938,6 +1001,50 @@ impl Parameters {
         let frozen_tick = (flags >> 16) as u8;
         gesture.frozen_tick = (frozen_tick < 128).then_some(frozen_tick);
         gesture.live = (flags as u8 != 255).then_some(flags as u8);
+        let lengths_motion = self.jam_lengths.load(SeqCst).to_le_bytes();
+        let counts = self.jam_counts.load(SeqCst).to_le_bytes();
+        let axes = self.jam_axes.load(SeqCst).to_le_bytes();
+        let jam = music::jam::Playback {
+            stopped: self.jam_requested.load(SeqCst),
+            grids: self
+                .jam_grids
+                .load(SeqCst)
+                .to_le_bytes()
+                .map(|i| music::jam::LaunchGrid::ALL[i as usize]),
+            restarts: self.jam_restarts.load(SeqCst).to_le_bytes(),
+            slots: self.jam_slots.load(SeqCst).to_le_bytes(),
+            motion: array::from_fn(|v| {
+                let i = (axes[v] & 15).checked_sub(1)?;
+                let mut m = music::jam::Motion {
+                    axis: music::jam::Axis::ALL[usize::from(i)],
+                    secondary: (axes[v] >> 4)
+                        .checked_sub(1)
+                        .map(|j| music::jam::Axis::ALL[usize::from(j)]),
+                    length: lengths_motion[v],
+                    ..Default::default()
+                };
+                for (bytes, word) in m
+                    .points
+                    .as_flattened_mut()
+                    .chunks_exact_mut(8)
+                    .zip(&self.jam_motion[v])
+                {
+                    bytes.copy_from_slice(&word.load(SeqCst).to_le_bytes());
+                }
+                m.strokes.count = counts[v];
+                for (w, pair) in self.jam_strokes[v]
+                    .iter()
+                    .zip(m.strokes.words.as_flattened_mut()[..usize::from(counts[v])].chunks_mut(2))
+                {
+                    let x = w.load(SeqCst);
+                    pair[0] = x as u32;
+                    if pair.len() == 2 {
+                        pair[1] = (x >> 32) as u32;
+                    }
+                }
+                Some(m)
+            }),
+        };
         let seed = self.seed.load(SeqCst);
         let restart = self.restart.load(SeqCst) as u32;
         let scene_position = self.scene_position.load(SeqCst);
@@ -981,7 +1088,8 @@ impl Parameters {
         if start == self.revision.load(SeqCst) {
             *cursor = new_cursor;
             *pending = queued;
-            *state = Performance {
+            let mut next = Performance {
+                jam,
                 scene_position,
                 routed_blend: blend_words.map(|[a, b]| music::scene::RoutedBlend {
                     start: music::scene::MixerScene::unpack(a),
@@ -1040,6 +1148,9 @@ impl Parameters {
                 generator_mask,
                 channels,
             };
+            let reset = *revision == 0 || state.restart != next.restart;
+            launches.receive(state, &mut next, reset);
+            *state = next;
             *revision = start;
         }
     }
@@ -1386,6 +1497,7 @@ fn build<T: SizedSample + FromSample<f32>>(
     let mut take_producer = crate::take_capture::Producer::default();
     let mut take_resume = false;
     let mut note_generation = 0;
+    let mut launches = crate::play_pad::Launches::default();
     let mut pad_player = crate::play_pad::Player::default();
     let mut frame_number = 0u64;
     let mut cv_playback = crate::cv_playback::Playback::default();
@@ -1426,7 +1538,13 @@ fn build<T: SizedSample + FromSample<f32>>(
             }
             parameters.update_preview(&mut preview, &mut preview_position);
             let old_revision = revision;
-            parameters.read(&mut revision, &mut state, &mut queued, &mut cursor);
+            parameters.read(
+                &mut revision,
+                &mut state,
+                &mut queued,
+                &mut cursor,
+                &mut launches,
+            );
             if revision != old_revision {
                 cv_playback.snapshot(&parameters.cv_input, &mut state, cursor.cv_ack);
             }
@@ -1553,6 +1671,9 @@ fn build<T: SizedSample + FromSample<f32>>(
                             .tempo
                             .store(tempo, std::sync::atomic::Ordering::Relaxed);
                         engine.set_clock_timing(timing);
+                    }
+                    if engine.at_block_start() {
+                        launches.advance(&engine, &mut state);
                     }
                     if let Some(q) = queued
                         && q.id != applied
@@ -1772,6 +1893,10 @@ fn build<T: SizedSample + FromSample<f32>>(
                 std::sync::atomic::Ordering::Relaxed,
             );
             let (bar, beat) = state.meter.position(engine.transport_step());
+            parameters
+                .sounding_slots
+                .store(u64::from_le_bytes(state.jam.slots), SeqCst);
+            parameters.stopped_loops.store(engine.stopped_loops, SeqCst);
             parameters.jam_step.store(
                 (engine.transport_step() % 16) as u8,
                 std::sync::atomic::Ordering::Relaxed,
@@ -2022,7 +2147,13 @@ mod tests {
             Default::default(),
         );
         let mut pending = None;
-        params.read(&mut 0, &mut observed, &mut pending, &mut Default::default());
+        params.read(
+            &mut 0,
+            &mut observed,
+            &mut pending,
+            &mut Default::default(),
+            &mut Default::default(),
+        );
         let q = pending.unwrap();
         assert_eq!(q.id, 17);
         assert_eq!(q.timing, music::scene::RecallTime::Pattern);

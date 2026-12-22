@@ -53,7 +53,7 @@ def main():
     levels = {}
     for state, seconds in [("playing", 5), ("paused", 3), ("resumed", 5)]:
         if state != "playing":
-            subprocess.run([emulator, "press", "-n", instance, "esc"], check=True)
+            subprocess.run([emulator, "press", "-n", instance, "run"], check=True)
         time.sleep(5 if state == "paused" else 2)
         levels[state] = capture(sink + ".monitor", Path(folder) / (state + ".wav"), seconds)
     result = json.dumps(levels, indent=2)
